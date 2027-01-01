@@ -1,0 +1,359 @@
+import SwiftUI
+
+struct NowPlayingView: View {
+    @Environment(AppServices.self) private var services
+    @Environment(Navigator.self) private var navigator
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var palette: ArtworkPalette?
+    @State private var canvas: CanvasLoop?
+    /// The loop shows its first picture.
+    @State private var isCanvasReady = false
+
+    /// Room the controls need under a cover as wide as the screen; with less, the cover becomes a card.
+    private static let controlsHeight: CGFloat = 330
+
+    var body: some View {
+        let track = services.player.current
+        let palette = palette ?? ArtworkPalette.cached(track?.artworkURL) ?? .neutral
+        let fillsScreen = canvas?.isTall == true && horizontalSizeClass != .regular && navigator.nowPlayingPanel == nil
+        GeometryReader { proxy in
+            let isWide = horizontalSizeClass == .regular || proxy.size.width > proxy.size.height
+            let panel = isWide ? nil : navigator.nowPlayingPanel
+            let top = proxy.safeAreaInsets.top
+            let isBleeding = !isWide && panel == nil && !textSize.isAccessibilitySize
+                && top + proxy.size.height - proxy.size.width >= Self.controlsHeight
+            VStack(spacing: 0) {
+                TopButtons(track: track).zIndex(1)
+                if let track {
+                    HStack(spacing: Metrics.margin) {
+                        column(
+                            for: track, panel: panel, isWide: isWide,
+                            bleed: isBleeding ? CGSize(width: proxy.size.width, height: top + TopButtons.height) : nil,
+                            hidesCover: fillsScreen && isCanvasReady
+                        )
+                        .frame(maxWidth: isWide ? min(560, proxy.size.height * 0.55) : .infinity)
+                        if isWide, let panel = navigator.nowPlayingPanel {
+                            PlayerPanel(panel: panel, track: track)
+                                .frame(maxWidth: .infinity)
+                                .transition(.opacity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, isWide ? Metrics.margin : 0)
+                }
+            }
+        }
+        .background {
+            let colors = palette.background(for: scheme).map { Color($0) }
+            LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+                .overlay { FrostedCover(url: track?.artworkURL) }
+                .overlay { if navigator.nowPlayingPanel == .lyrics { LyricsGlow(colors: colors).transition(.opacity) } }
+                .overlay { if fillsScreen { tallCanvas(over: palette) } }
+                .ignoresSafeArea()
+                .animation(.smooth(duration: 0.8), value: palette)
+        }
+        .task(id: canvasKey(for: track)) {
+            canvas = nil
+            isCanvasReady = false
+            guard let track, services.settings.showsCanvas, !reduceMotion, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+            let found = await services.canvases.canvas(for: track)
+            if !Task.isCancelled { canvas = found }
+        }
+        .loadPalette(of: track?.artworkURL, into: $palette)
+        .accessibilityAction(.escape) { navigator.isNowPlayingOpen = false }
+        .onChange(of: track == nil) { _, isEmpty in
+            if isEmpty { navigator.isNowPlayingOpen = false }
+        }
+    }
+
+    private func canvasKey(for track: Track?) -> String { "\(track?.id ?? "")|\(services.settings.showsCanvas)|\(reduceMotion)" }
+
+    @ViewBuilder
+    private var canvasView: some View {
+        if let canvas {
+            CanvasView(canvas: canvas, isPlaying: services.player.isPlaying && scenePhase == .active) {
+                withAnimation(.smooth(duration: 0.6)) { isCanvasReady = true }
+            }
+            .id(canvas)
+            .opacity(isCanvasReady ? 1 : 0)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// The controls stay readable on any loop, since the lower half fades into the cover's own background.
+    private func tallCanvas(over palette: ArtworkPalette) -> some View {
+        let shade = Color(palette.background(for: scheme)[0])
+        return canvasView.overlay {
+            LinearGradient(
+                stops: [
+                    .init(color: shade.opacity(0.5), location: 0), .init(color: shade.opacity(0), location: 0.2),
+                    .init(color: shade.opacity(0), location: 0.4), .init(color: shade.opacity(0.9), location: 0.66), .init(color: shade, location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .opacity(isCanvasReady ? 1 : 0)
+        }
+    }
+
+    /// `bleed` is the width of a cover that fills the top of the screen and how far up it reaches; nil shows it as a card, which shrinks to make room.
+    private func column(
+        for track: Track, panel: Navigator.NowPlayingPanel?, isWide: Bool, bleed: CGSize?, hidesCover: Bool
+    ) -> some View {
+        let isCompact = panel != nil
+        // One cover and one title in both layouts, so they glide between them.
+        let layout = isCompact ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 24))
+        let gap = Spacer(minLength: 12).frame(maxHeight: isWide ? 40 : .infinity)
+        return VStack(spacing: 0) {
+            layout {
+                Cover(url: track.artworkURL, isCompact: isCompact, bleed: bleed) {
+                    if canvas?.isTall == false, !isCompact { canvasView }
+                }
+                .opacity(hidesCover ? 0 : 1)
+                TrackHeading(track: track, isCompact: isCompact)
+            }
+            .padding(.horizontal, Metrics.margin)
+            .layoutPriority(1)
+            if let panel {
+                PlayerPanel(panel: panel, track: track)
+                    .frame(maxHeight: .infinity)
+                    .padding(.top, 12)
+                    .layoutPriority(1)
+                    .transition(.opacity)
+            }
+            Group {
+                gap
+                SeekBar()
+                gap
+                TransportRow()
+                gap
+                BottomRow()
+            }
+            .padding(.horizontal, Metrics.margin)
+        }
+        .padding(.bottom, 12)
+    }
+}
+
+/// Over the cover's top corners, or above the header of a panel.
+private struct TopButtons: View {
+    static let height: CGFloat = 56
+
+    let track: Track?
+
+    @Environment(Navigator.self) private var navigator
+
+    var body: some View {
+        HStack {
+            Button(L("Close Player", "Закрыть плеер"), systemImage: "chevron.down") { navigator.isNowPlayingOpen = false }
+                .buttonStyle(WaveCircleStyle(isGlass: true))
+            Spacer()
+            if let track {
+                Menu(L("More", "Ещё"), systemImage: "ellipsis") {
+                    TrackMenu(track: track)
+                    Section {
+                        Button(L("Jam", "Джем"), systemImage: "person.2.wave.2.fill") { navigator.open(.jam) }
+                        SpeedPicker()
+                        Menu(L("Sleep Timer", "Таймер сна"), systemImage: "moon.zzz") { SleepTimerOptions() }
+                        Button(L("Between Songs", "Переходы между треками"), systemImage: "arrow.triangle.merge") { navigator.open(.mixing) }
+                    }
+                }
+                .menuStyle(.button)
+                .buttonStyle(WaveCircleStyle(isGlass: true))
+            }
+        }
+        .padding(.horizontal, Metrics.margin)
+        .frame(height: Self.height)
+    }
+}
+
+/// The cover behind the whole player, as if seen through frosted glass.
+private struct FrostedCover: View {
+    let url: URL?
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// Blurred small and then enlarged, which looks the same and costs little.
+    private static let side: CGFloat = 120
+
+    var body: some View {
+        if !reduceTransparency {
+            GeometryReader { proxy in
+                Artwork(url: url, hasCorners: false)
+                    .frame(width: Self.side, height: Self.side)
+                    .saturation(1.6)
+                    .blur(radius: 20, opaque: true)
+                    .overlay { (scheme == .dark ? Color.black : .white).opacity(CoverFrost.veil) }
+                    .scaleEffect(x: proxy.size.width / Self.side * 1.2, y: proxy.size.height / Self.side * 1.2)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+            }
+            .opacity(CoverFrost.strength)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct Cover<Moving: View>: View {
+    let url: URL?
+    /// Small, beside the title.
+    let isCompact: Bool
+    let bleed: CGSize?
+    /// Lies over the cover.
+    @ViewBuilder let moving: Moving
+
+    var body: some View {
+        Artwork(url: url, side: isCompact ? 64 : nil, hasCorners: bleed == nil)
+            .overlay { moving.clipShape(.rect(cornerRadius: bleed == nil ? Metrics.artworkRadius(for: 420) : 0, style: .continuous)) }
+            .frame(width: bleed?.width, height: bleed?.width)
+            .frame(minHeight: isCompact ? nil : 120)
+            .overlay(alignment: .top) {
+                if let bleed {
+                    // Keeps the clock readable on any cover.
+                    LinearGradient(colors: [.waveBackground.opacity(0.6), .waveBackground.opacity(0)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: bleed.height)
+                }
+            }
+            .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.45), .init(color: .black.opacity(bleed == nil ? 1 : 0.8), location: 0.64),
+                        .init(color: .black.opacity(bleed == nil ? 1 : 0.3), location: 0.82), .init(color: .black.opacity(bleed == nil ? 1 : 0), location: 0.98),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
+            .padding(.horizontal, bleed == nil ? 0 : -Metrics.margin)
+            .padding(.top, bleed.map { -$0.height } ?? 0)
+    }
+}
+
+private struct TrackHeading: View {
+    let track: Track
+    /// Beside the small cover, where a name has half the room.
+    let isCompact: Bool
+
+    @Environment(AppServices.self) private var services
+    @Environment(Navigator.self) private var navigator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var likes = 0
+
+    var body: some View {
+        let isLiked = services.library.isLiked(track.id)
+        let showsLyrics = navigator.nowPlayingPanel == .lyrics
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    MarqueeText(text: track.title).waveFont(isCompact ? .section : .title)
+                    if track.isExplicit { ExplicitBadge() }
+                }
+                subtitle
+                    .font(.body)
+                    .foregroundStyle(Color.primary.opacity(PlayerInk.secondary))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(isLiked ? L("Remove from Liked Songs", "Убрать из любимых") : L("Like", "Нравится"), systemImage: isLiked ? "heart.fill" : "heart") {
+                services.library.setLiked(track, !isLiked)
+                if !isLiked { likes += 1 }
+            }
+            .contentTransition(.symbolEffect(.replace))
+            .buttonStyle(PlayerButtonStyle(width: 44, height: 44))
+            .sensoryFeedback(.success, trigger: likes)
+
+            Button(L("Lyrics", "Текст песни"), systemImage: "quote.bubble.fill") {
+                withAnimation(reduceMotion ? nil : .smooth) { navigator.nowPlayingPanel = showsLyrics ? nil : .lyrics }
+            }
+            .buttonStyle(PlayerButtonStyle(width: 44, height: 44, isOn: showsLyrics))
+            .accessibilityAddTraits(showsLyrics ? .isSelected : [])
+        }
+    }
+
+    @ViewBuilder
+    private var subtitle: some View {
+        if let message = services.player.failureMessage {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+        } else if let artist = track.artists.first, let id = artist.id {
+            Button(track.artistLine) { navigator.open(.artist(ArtistSummary(id: id, name: artist.name))) }
+                .buttonStyle(.plain)
+                .accessibilityHint(L("Opens the artist", "Открывает страницу исполнителя"))
+        } else {
+            Text(track.artistLine)
+        }
+    }
+}
+
+/// One line that slides to its end every few seconds when it does not fit.
+private struct MarqueeText: View {
+    let text: String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var fullWidth: CGFloat = 0
+    @State private var visibleWidth: CGFloat = 0
+    @State private var offset: CGFloat = 0
+
+    private static let gap: CGFloat = 40
+
+    private var scrolls: Bool { !reduceMotion && visibleWidth > 0 && fullWidth > visibleWidth + 1 }
+
+    var body: some View {
+        Text(text)
+            .lineLimit(1)
+            .opacity(scrolls ? 0 : 1)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { visibleWidth = $0 }
+            .background {
+                Text(text)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .hidden()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { fullWidth = $0 }
+            }
+            .overlay(alignment: .leading) {
+                if scrolls {
+                    HStack(spacing: Self.gap) {
+                        Text(text)
+                        Text(text)
+                    }
+                    .fixedSize()
+                    .offset(x: offset)
+                }
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    Rectangle()
+                    if scrolls { LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 16) }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .task(id: scrolls ? fullWidth : 0) {
+                offset = 0
+                guard scrolls else { return }
+                let distance = fullWidth + Self.gap
+                let duration = distance / 30
+                while (try? await Task.sleep(for: .seconds(4))) != nil {
+                    withAnimation(.linear(duration: duration)) { offset = -distance }
+                    guard (try? await Task.sleep(for: .seconds(duration))) != nil else { return }
+                    offset = 0
+                }
+            }
+    }
+}
+
+private struct PlayerPanel: View {
+    let panel: Navigator.NowPlayingPanel
+    let track: Track
+
+    var body: some View {
+        switch panel {
+        case .lyrics: LyricsPanel(track: track)
+        case .queue: QueuePanel()
+        }
+    }
+}

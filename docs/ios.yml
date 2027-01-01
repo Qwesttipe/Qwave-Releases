@@ -1,0 +1,87 @@
+name: Qwave iOS
+
+on:
+  push:
+    branches: [build/qwave-0.1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qwave-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Select the latest installed stable Xcode 26
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import re
+          from pathlib import Path
+
+          versions = {}
+          for app in Path("/Applications").glob("Xcode_26*.app"):
+              match = re.fullmatch(r"Xcode_(26(?:\.\d+)*)\.app", app.name)
+              if match:
+                  versions[tuple(map(int, match[1].split(".")))] = app
+          if not versions:
+              raise SystemExit("Xcode 26 was not found on this runner")
+          print(f"DEVELOPER_DIR={versions[max(versions)]}/Contents/Developer")
+          PY
+
+      - name: Test Swift models, playback UI and packaging
+        run: |
+          swiftc --version
+          python3 -B -m unittest discover -s tests -v
+
+      - name: Verify XcodeGen 2.49.1 and generate the project
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          mkdir "$RUNNER_TEMP/generator"
+          (
+            cd "$RUNNER_TEMP/generator"
+            curl --fail --location --retry 3 --output xcodegen.zip \
+              https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+            echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c -
+            unzip -q xcodegen.zip
+          )
+          "$RUNNER_TEMP/generator/xcodegen/bin/xcodegen" generate --spec project.yml
+
+      - name: Build unsigned iPhone Release
+        run: |
+          xcodebuild build -project Qwave.xcodeproj -scheme Qwave \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+
+      - name: Package and verify Qwave
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/package"
+          mkdir -p "$stage/Payload"
+          ditto "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Qwave.app/" "$stage/Payload/Qwave.app"
+          (cd "$stage" && /usr/bin/zip -qry Qwave.ipa Payload)
+          python3 tests/check_ipa.py "$stage/Qwave.ipa"
+          cd "$stage"
+          shasum -a 256 Qwave.ipa > Qwave.ipa.sha256
+          test -s Qwave.ipa.sha256
+          cat Qwave.ipa.sha256
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Qwave-iPhone
+          path: |
+            ${{ runner.temp }}/package/Qwave.ipa
+            ${{ runner.temp }}/package/Qwave.ipa.sha256
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0

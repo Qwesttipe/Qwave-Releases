@@ -1,0 +1,512 @@
+import SwiftUI
+import UIKit
+
+struct LyricsPanel: View {
+    let track: Track
+
+    @Environment(AppServices.self) private var services
+    @Environment(Navigator.self) private var navigator
+    @State private var shown: Lyrics?
+    @State private var reading = LyricsReading()
+    /// Goes up when other lyrics were chosen.
+    @State private var revision = 0
+
+    var body: some View {
+        let provider = services.lyrics
+        let song = track
+        LoadingView(load: { try await provider.lyrics(for: song) }) { lyrics in
+            Group {
+                if let lyrics, !lyrics.lines.isEmpty {
+                    LyricsList(track: song, lyrics: lyrics, reading: $reading)
+                } else {
+                    ContentUnavailableView {
+                        Label(L("No Lyrics for This Song", "Текст песни не найден"), systemImage: "quote.bubble")
+                    } description: {
+                        Text(L("Another source may have them.", "Попробуйте выбрать другой источник."))
+                    } actions: {
+                        Button(L("Choose a Source", "Выбрать источник")) { navigator.showsLyricsOptions = true }.secondaryAction()
+                    }
+                }
+            }
+            .onAppear { shown = lyrics }
+        }
+        .id("\(track.id)|\(revision)")
+        .onChange(of: track.id) { clear() }
+        .sheet(isPresented: Binding { navigator.showsLyricsOptions } set: { navigator.showsLyricsOptions = $0 }) {
+            LyricsOptionsView(track: track, shown: shown, reading: reading) { lyrics in
+                Task {
+                    await provider.choose(lyrics, for: song)
+                    clear()
+                    revision += 1
+                }
+            }
+        }
+        .onChange(of: services.player.isPlaying, initial: true) { _, isPlaying in
+            UIApplication.shared.isIdleTimerDisabled = isPlaying
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+
+    private func clear() {
+        shown = nil
+        reading = LyricsReading()
+    }
+}
+
+private struct LyricsList: View {
+    private let track: Track
+    private let lines: [LyricLine]
+    private let source: String
+    private let isTimed: Bool
+    @Binding private var reading: LyricsReading
+
+    @Environment(AppServices.self) private var services
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(Navigator.self) private var navigator
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var current = LyricsTiming.Current()
+    @State private var isFollowing = true
+    /// When a hand scroll came to rest.
+    @State private var restedAt: Date?
+
+    init(track: Track, lyrics: Lyrics, reading: Binding<LyricsReading>) {
+        _reading = reading
+        self.track = track
+        isTimed = lyrics.sync != .none
+        lines = isTimed ? LyricsTiming.addingInterludes(to: lyrics.lines) : lyrics.lines
+        source = lyrics.source
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ScrollViewReader { scroller in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(lines) { line in
+                            row(for: line, scroller: scroller).id(line.id)
+                        }
+                        if !source.isEmpty {
+                            Text(L("Lyrics from \(source)", "Текст от \(source)"))
+                                .font(.footnote)
+                                .foregroundStyle(Color.primary.opacity(PlayerInk.secondary))
+                                .padding(.top, 24)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Metrics.margin)
+                    // Room for the first and last lines to rest where every other line does.
+                    .padding(.top, isTimed ? proxy.size.height * 0.3 : 12)
+                    .padding(.bottom, isTimed ? proxy.size.height * 0.7 : 24)
+                }
+                .scrollIndicators(.hidden)
+                .background { if isTimed { LyricsClock(lines: lines, current: $current) } }
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24)
+                    }
+                }
+                .onChange(of: current.focus) { old, _ in follow(with: scroller, animated: old != nil) }
+                .onChange(of: proxy.size.height) { follow(with: scroller, animated: false) }
+                .onHandScroll { isMoving in
+                    if isMoving {
+                        isFollowing = false
+                        restedAt = nil
+                    } else if !isFollowing {
+                        restedAt = .now
+                    }
+                }
+                .task(id: restedAt) {
+                    guard restedAt != nil, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
+                    resume(with: scroller)
+                }
+            }
+        }
+        .overlay(alignment: .bottomTrailing) { tools }
+        .task(id: services.settings.showRomanizedLyrics) { await romanize() }
+        .task(id: services.settings.translatesLyrics ? LyricsLanguage.target(services.settings.lyricsLanguage) : nil) { await translate() }
+        .sheet(isPresented: Binding { navigator.sharesLyrics } set: { navigator.sharesLyrics = $0 }) {
+            LyricShareView(track: track, lines: lines.filter { !$0.text.isEmpty }, firstChoice: current.focus.flatMap { focus in
+                lines.first { $0.id == focus && !$0.text.isEmpty }?.id
+            })
+        }
+    }
+
+    private var tools: some View {
+        HStack(spacing: 8) {
+            Button(L("Lyrics Options", "Настройки текста"), systemImage: "slider.horizontal.3") { navigator.showsLyricsOptions = true }
+                .buttonStyle(WaveCircleStyle(isGlass: true))
+            Button(L("Share Lyrics", "Поделиться текстом"), systemImage: "square.and.arrow.up") { navigator.sharesLyrics = true }
+                .buttonStyle(WaveCircleStyle(isGlass: true))
+        }
+        .glassGroup()
+        .padding(.horizontal, Metrics.margin)
+        .padding(.bottom, 8)
+    }
+
+    private func romanize() async {
+        reading.romanized = [:]
+        reading.romanizedNote = nil
+        guard services.settings.showRomanizedLyrics else { return }
+        do {
+            reading.romanized = try await services.lyrics.romanize(lines)
+            if reading.romanized.isEmpty, lines.allSatisfy({ $0.romanized == nil }) {
+                reading.romanizedNote = L("These lyrics are already in Latin letters.", "Этот текст уже написан латиницей.")
+            }
+        } catch {
+            if !Task.isCancelled { reading.romanizedNote = L("These lyrics couldn’t be romanized just now.", "Не удалось записать текст латиницей.") }
+        }
+    }
+
+    private func translate() async {
+        reading.translated = [:]
+        reading.translatedNote = nil
+        guard services.settings.translatesLyrics else { return }
+        do {
+            reading.translated = try await services.lyrics.translate(lines, to: LyricsLanguage.target(services.settings.lyricsLanguage))
+        } catch LastWaveError.notFound(let reason) {
+            reading.translatedNote = reason
+        } catch {
+            if !Task.isCancelled { reading.translatedNote = L("These lyrics couldn’t be translated just now.", "Не удалось перевести текст.") }
+        }
+    }
+
+    private func row(for line: LyricLine, scroller: ScrollViewProxy) -> some View {
+        let distance = isTimed && isFollowing && contrast == .standard ? abs(line.id - (current.focus ?? 0)) : 0
+        return LyricRow(
+            line: line, romanized: services.settings.showRomanizedLyrics ? line.romanized ?? reading.romanized[line.id] : nil,
+            translation: reading.translated[line.id], isTimed: isTimed, isLit: !isTimed || current.lit.contains(line.id)
+        ) {
+            services.player.seek(to: line.start)
+            resume(with: scroller)
+        }
+        .blur(radius: min(3, max(0, Double(distance - 1)) * 0.8))
+        .modifier(TrailingBehind(focus: current.focus, lines: isTimed && isFollowing && !reduceMotion ? line.id - (current.focus ?? 0) : 0))
+    }
+
+    private func resume(with scroller: ScrollViewProxy) {
+        restedAt = nil
+        isFollowing = true
+        follow(with: scroller, animated: true)
+    }
+
+    private func follow(with scroller: ScrollViewProxy, animated: Bool) {
+        guard isFollowing, let focus = current.focus else { return }
+        withAnimation(animated && !reduceMotion ? .spring(duration: 0.65, bounce: 0.12) : nil) {
+            scroller.scrollTo(focus, anchor: UnitPoint(x: 0.5, y: 0.3))
+        }
+    }
+}
+
+/// Lines further down follow the scrolling a little later, so that the page moves like a wave and not like a board.
+private struct TrailingBehind: ViewModifier {
+    let focus: Int?
+    /// How many lines below the current one.
+    let lines: Int
+
+    func body(content: Content) -> some View {
+        let lag = CGFloat(min(6, max(0, lines))) * 7
+        content.keyframeAnimator(initialValue: CGFloat(0), trigger: focus) { row, offset in
+            row.offset(y: offset)
+        } keyframes: { _ in
+            KeyframeTrack {
+                CubicKeyframe(lag, duration: 0.2)
+                SpringKeyframe(0, duration: 0.6, spring: .smooth)
+            }
+        }
+    }
+}
+
+/// Works out the current lines by itself, so the list redraws only when they change.
+private struct LyricsClock: View {
+    let lines: [LyricLine]
+    @Binding var current: LyricsTiming.Current
+
+    @Environment(AppServices.self) private var services
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !services.player.isPlaying)) { context in
+            Color.clear.onChange(of: LyricsTiming.current(in: lines, at: services.player.livePosition(at: context.date), lead: 0.42), initial: true) { _, now in
+                withAnimation(.smooth(duration: 0.55)) { current = now }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct LyricRow: View {
+    let line: LyricLine
+    let romanized: String?
+    let translation: String?
+    let isTimed: Bool
+    let isLit: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let isDuet = line.role == .duet
+        if line.text.isEmpty {
+            if isLit, isTimed {
+                Interlude(line: line).transition(.opacity)
+            } else {
+                Color.clear.frame(height: 0)
+            }
+        } else if isTimed {
+            Button(action: action) { content(isDuet: isDuet) }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isLit ? .isSelected : [])
+        } else {
+            content(isDuet: isDuet)
+        }
+    }
+
+    private func content(isDuet: Bool) -> some View {
+        VStack(alignment: isDuet ? .trailing : .leading, spacing: 4) {
+            LyricText(line: line, isLit: isLit)
+                .waveFont(line.role == .background ? .section : isTimed ? .display : .title)
+            if let romanized, !romanized.isEmpty {
+                Text(romanized)
+                    .font(.body)
+                    .foregroundStyle(Color.primary.opacity(isLit ? PlayerInk.secondary : PlayerInk.otherLyric))
+            }
+            if let translation {
+                Text(translation)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Color.primary.opacity(isLit ? PlayerInk.secondary : PlayerInk.otherLyric))
+            }
+        }
+        .multilineTextAlignment(isDuet ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: isDuet ? .trailing : .leading)
+        .scaleEffect(isLit ? 1 : 0.88, anchor: isDuet ? .trailing : .leading)
+        // Half of the 24 pt between lines on each side, so that the gaps are tappable too.
+        .padding(.vertical, 12)
+        .contentShape(.rect)
+    }
+}
+
+/// Only a lit line runs its timeline; every other line is still.
+private struct LyricText: View {
+    let line: LyricLine
+    let isLit: Bool
+
+    @Environment(AppServices.self) private var services
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .title) private var lift: CGFloat = 4
+
+    init(line: LyricLine, isLit: Bool) {
+        self.line = line
+        self.isLit = isLit
+        words = LyricsTiming.sweep(of: line)
+        movesLetters = LyricsTiming.lettersStandAlone(in: line.text)
+    }
+
+    private let words: [LyricWord]
+    private let movesLetters: Bool
+
+    var body: some View {
+        // Unsynced lyrics have no times at all.
+        let sweeps = isLit && line.end > line.start
+        TimelineView(.animation(paused: !(sweeps && services.player.isPlaying))) { context in
+            let time = sweeps ? services.player.livePosition(at: context.date) : 0
+            let fills = sweeps ? words.map { LyricsTiming.fill(from: $0.start, to: $0.end, at: time) } : []
+            if #available(iOS 18, *) {
+                text { $0.customAttribute(LyricWordIndex(value: $1)) }
+                    .textRenderer(LyricRenderer(
+                        fills: fills, swells: sweeps && !reduceMotion ? words.map { LyricsTiming.swell(from: $0.start, to: $0.end, at: time) } : [],
+                        lift: movesLetters ? lift : 0, glow: scheme == .dark ? 0.7 : 0.25,
+                        unsung: isLit ? PlayerInk.unsungWord : PlayerInk.otherLyric, sung: isLit ? 1 : 0
+                    ))
+            } else {
+                // Whole words light up instead of being swept.
+                text { word, index in
+                    let fill = fills.indices.contains(index) ? fills[index] : 1
+                    return word.foregroundStyle(Color.primary.opacity(isLit ? PlayerInk.unsungWord + (1 - PlayerInk.unsungWord) * fill : PlayerInk.otherLyric))
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.text)
+    }
+
+    private func text(_ style: (Text, Int) -> Text) -> Text {
+        guard !words.isEmpty else { return style(Text(line.text), 0) }
+        return words.enumerated().reduce(Text(verbatim: "")) { text, item in
+            let word = style(Text(verbatim: item.element.text), item.offset)
+            return text + Text(verbatim: item.offset == 0 || item.element.joinsPrevious ? "" : " ") + word
+        }
+    }
+}
+
+@available(iOS 18, *)
+private struct LyricWordIndex: TextAttribute {
+    let value: Int
+}
+
+/// Draws each word dimmed, then its sung part on top at full strength with a soft edge. A wave runs through the letters where the singing is.
+@available(iOS 18, *)
+private struct LyricRenderer: TextRenderer {
+    /// Sung part of each word; words without an entry count as sung.
+    let fills: [Double]
+    /// How strongly each word moves its letters; empty for still text.
+    let swells: [Double]
+    /// Height of the wave; 0 keeps the letters in place and leaves only the glow.
+    let lift: CGFloat
+    let glow: Double
+    var unsung: Double
+    /// Strength of the sung layer, so that a line fades in and out as a whole.
+    var sung: Double
+
+    private static let edge: CGFloat = 14
+
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(unsung, sung) }
+        set { (unsung, sung) = (newValue.first, newValue.second) }
+    }
+
+    /// Room for lifted letters and their glow.
+    var displayPadding: EdgeInsets { EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14) }
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        // With `displayPadding`, iOS moves text that is aligned to the right by that much too far. The widest line always starts at 0.
+        var context = context
+        context.translateBy(x: -(layout.map(\.typographicBounds.rect.minX).min() ?? 0), y: 0)
+        for line in layout { draw(line, in: context) }
+    }
+
+    private func draw(_ line: Text.Layout.Line, in context: GraphicsContext) {
+        // A word can be drawn in several runs, for example around an emoji; the sweep crosses them as one.
+        var bounds: [Int: CGRect] = [:]
+        var reversed: Set<Int> = []
+        for run in line {
+            guard let word = run[LyricWordIndex.self]?.value else { continue }
+            let rect = run.typographicBounds.rect
+            bounds[word] = bounds[word]?.union(rect) ?? rect
+            if run.layoutDirection == .rightToLeft { reversed.insert(word) }
+        }
+        // Where the singing is, and how strongly it moves. Two words overlap while the wave passes from one to the next.
+        let crests: [(x: CGFloat, strength: Double)] = bounds.compactMap { word, rect in
+            guard swells.indices.contains(word), swells[word] > 0.01 else { return nil }
+            let way: CGFloat = rect.width * fills[word]
+            return (reversed.contains(word) ? rect.maxX - way : rect.minX + way, swells[word])
+        }
+        for run in line {
+            let word = run[LyricWordIndex.self]?.value
+            var lit = context
+            lit.opacity *= sung
+            var isSung = true
+            if let word, fills.indices.contains(word), fills[word] < 1, let rect = bounds[word] {
+                isSung = fills[word] > 0
+                if isSung { clip(&lit, to: rect, fill: fills[word], isReversed: reversed.contains(word)) }
+            }
+            var dimmed = context
+            dimmed.opacity *= unsung
+
+            let area = run.typographicBounds.rect
+            let reach = max(1, area.height * 0.9)
+            guard crests.contains(where: { $0.x > area.minX - reach && $0.x < area.maxX + reach }) else {
+                dimmed.draw(run)
+                if isSung { lit.draw(run) }
+                continue
+            }
+            for letter in run {
+                let rect = letter.typographicBounds.rect
+                let height: Double = crests.reduce(0) { max($0, LyricsTiming.wave(at: Double((rect.midX - $1.x) / reach)) * $1.strength) }
+                if lift > 0 {
+                    move(dimmed, of: rect, by: height) { $0.draw(letter) }
+                } else {
+                    dimmed.draw(letter)
+                }
+                guard isSung else { continue }
+                var lit = lit
+                if height > 0.05 { lit.addFilter(.shadow(color: .primary.opacity(glow * height), radius: 9)) }
+                move(lit, of: rect, by: lift > 0 ? height : 0) { $0.draw(letter) }
+            }
+        }
+    }
+
+    private func move(_ context: GraphicsContext, of rect: CGRect, by height: Double, draw: (GraphicsContext) -> Void) {
+        var moved = context
+        let scale = 1 + 0.07 * height
+        moved.translateBy(x: rect.midX, y: rect.maxY - lift * height)
+        moved.scaleBy(x: scale, y: scale)
+        moved.translateBy(x: -rect.midX, y: -rect.maxY)
+        draw(moved)
+    }
+
+    private func clip(_ context: inout GraphicsContext, to rect: CGRect, fill: Double, isReversed: Bool) {
+        let edge = Self.edge
+        let reach = (rect.width + edge) * fill
+        let end = isReversed ? rect.maxX - reach : rect.minX + reach
+        let start = isReversed ? end + edge : end - edge
+        context.clipToLayer { mask in
+            mask.fill(
+                Path(rect.insetBy(dx: -edge, dy: -edge)),
+                with: .linearGradient(Gradient(colors: [.white, .clear]), startPoint: CGPoint(x: start, y: 0), endPoint: CGPoint(x: end, y: 0))
+            )
+        }
+    }
+}
+
+/// Three dots that breathe and light up one after another. They swell and vanish as the singing starts again.
+private struct Interlude: View {
+    let line: LyricLine
+
+    @Environment(AppServices.self) private var services
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !services.player.isPlaying)) { context in
+            let time = services.player.livePosition(at: context.date)
+            let progress = LyricsTiming.fill(from: line.start, to: line.end, at: time)
+            let leaving = LyricsTiming.eased((time - line.end + 0.7) / 0.7)
+            HStack(spacing: 10) {
+                ForEach(0..<3) { dot in
+                    let light = min(1, max(0, progress * 3 - Double(dot)))
+                    Circle()
+                        .fill(Color.primary.opacity(0.3 + 0.7 * light))
+                        .frame(width: 15, height: 15)
+                        .scaleEffect(reduceMotion ? 1 : 0.8 + 0.2 * light + 0.12 * sin(time * 2.4 - Double(dot) * 0.7))
+                }
+            }
+            .scaleEffect(reduceMotion ? 1 : 1 + 0.35 * sin(leaving * .pi) - leaving * 0.6, anchor: .leading)
+            .opacity(1 - leaving)
+        }
+        .padding(.vertical, 20)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("Instrumental", "Проигрыш"))
+    }
+}
+
+/// Slow light behind the lyrics. Its colours are the player's own background, so the text stays as readable as without it.
+struct LyricsGlow: View {
+    let colors: [Color]
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isAway = false
+
+    var body: some View {
+        GeometryReader { proxy in
+            let side = max(proxy.size.width, proxy.size.height)
+            ZStack {
+                colors[2]
+                light(colors[1], side: side * 1.1)
+                    .offset(x: side * (isAway ? 0.3 : -0.35), y: side * (isAway ? 0.35 : 0.1))
+                    .animation(drift(17), value: isAway)
+                light(colors[0], side: side * 1.2)
+                    .offset(x: side * (isAway ? -0.25 : 0.2), y: side * (isAway ? 0 : -0.35))
+                    .animation(drift(11), value: isAway)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
+        }
+        .onAppear { if !reduceMotion { isAway = true } }
+        .accessibilityHidden(true)
+    }
+
+    private func light(_ color: Color, side: CGFloat) -> some View {
+        RadialGradient(colors: [color, color.opacity(0)], center: .center, startRadius: 0, endRadius: side / 2).frame(width: side, height: side)
+    }
+
+    private func drift(_ seconds: Double) -> Animation { .easeInOut(duration: seconds).repeatForever(autoreverses: true) }
+}

@@ -87,6 +87,29 @@ struct UserPlaylist: Codable, Hashable, Identifiable, Sendable {
     var modifiedAt: Date
     // Nil for personal lists and old backups. Only a catalog copy has a translated title.
     var catalogID: String? = nil
+    /// Absent on lists created before 0.2.2. No source file, URLs or account data.
+    var importIssues: [ImportIssue]? = nil
+    var importWasPartial: Bool? = nil
+
+    mutating func restoreReport(from other: Self) {
+        guard id == other.id, importIssues == nil, let issues = other.importIssues else { return }
+        importIssues = issues
+        importWasPartial = other.importWasPartial
+    }
+
+    /// A repair must retain local changes made while requests were in flight.
+    mutating func applyImport(_ tracks: [Track], remaining: [ImportIssue]) {
+        var ids = Set(self.tracks.map(\.id))
+        self.tracks.append(contentsOf: tracks.filter { ids.insert($0.id).inserted })
+        importIssues = remaining
+    }
+
+    func hasSameName(as title: String) -> Bool {
+        let expected = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !expected.isEmpty && [name, displayName].contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(expected) == .orderedSame
+        }
+    }
 
     var displayName: String { catalogID == nil ? name : localizedCollectionTitle(name) }
 }
@@ -102,6 +125,8 @@ struct HistoryEntry: Codable, Hashable, Identifiable, Sendable {
 protocol LibraryStoring: AnyObject, Observable {
     /// Newest first, as are all lists here.
     var liked: [Track] { get }
+    var likedImportIssues: [ImportIssue] { get }
+    func setLikedImportIssues(_ issues: [ImportIssue])
     var playlists: [UserPlaylist] { get }
     var savedAlbums: [AlbumSummary] { get }
     var savedArtists: [ArtistSummary] { get }
@@ -119,6 +144,7 @@ protocol LibraryStoring: AnyObject, Observable {
     func renamePlaylist(_ id: UserPlaylist.ID, to name: String)
     func deletePlaylist(_ id: UserPlaylist.ID)
     func add(_ tracks: [Track], to id: UserPlaylist.ID)
+    func applyImport(_ tracks: [Track], remaining: [ImportIssue], to id: UserPlaylist.ID, partial: Bool?)
     func removeTracks(at offsets: IndexSet, from id: UserPlaylist.ID)
     func moveTracks(in id: UserPlaylist.ID, fromOffsets source: IndexSet, toOffset destination: Int)
 

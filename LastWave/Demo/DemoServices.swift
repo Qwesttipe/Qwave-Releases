@@ -180,6 +180,8 @@ final class DemoPlayer: PlayerControlling {
 @MainActor
 @Observable
 final class DemoLibrary: LibraryStoring {
+    private(set) var likedImportIssues: [ImportIssue] = []
+    func setLikedImportIssues(_ issues: [ImportIssue]) { likedImportIssues = issues }
     private(set) var liked = Array(DemoContent.tracks.prefix(7))
     private(set) var playlists = [
         UserPlaylist(id: UUID(), name: "Rainy Commute", tracks: Array(DemoContent.tracks.suffix(6)), modifiedAt: .now),
@@ -233,6 +235,10 @@ final class DemoLibrary: LibraryStoring {
     }
     func deletePlaylist(_ id: UserPlaylist.ID) { playlists.removeAll { $0.id == id } }
     func add(_ tracks: [Track], to id: UserPlaylist.ID) { edit(id) { $0.tracks += tracks } }
+
+    func applyImport(_ tracks: [Track], remaining: [ImportIssue], to id: UserPlaylist.ID, partial: Bool?) {
+        edit(id) { $0.applyImport(tracks, remaining: remaining) }
+    }
 
     func removeTracks(at offsets: IndexSet, from id: UserPlaylist.ID) {
         edit(id) { playlist in

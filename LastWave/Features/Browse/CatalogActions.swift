@@ -154,7 +154,7 @@ private struct ItemActions: ViewModifier {
     }
 }
 
-/// Saves an album or artist, or takes it out again. A playlist is saved as a copy.
+/// Follows artists, saves albums and copies playlists to the library.
 struct SaveButton: View {
     let item: CatalogItem
     /// Hands over the item's songs, loading them first if needed.
@@ -170,6 +170,11 @@ struct SaveButton: View {
                 withTracks { library.createPlaylist(named: playlist.title, tracks: $0, catalogID: playlist.id) }
             }
             .disabled(isSaved)
+        } else if item.isArtist {
+            let follows = library.isSaved(item)
+            Button(follows ? L("Unfollow", "Отписаться") : L("Follow", "Подписаться"), systemImage: follows ? "checkmark" : "plus") {
+                library.setSaved(item, !follows)
+            }
         } else {
             let isSaved = library.isSaved(item)
             Button(isSaved ? L("Remove from Library", "Убрать из медиатеки") : L("Save to Library", "Добавить в медиатеку"), systemImage: isSaved ? "checkmark" : "plus") {

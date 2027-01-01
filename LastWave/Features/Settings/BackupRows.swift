@@ -69,7 +69,7 @@ extension LibraryBackup {
     init(_ library: any LibraryStoring) {
         self.init(
             liked: library.liked, playlists: library.playlists, savedAlbums: library.savedAlbums, savedArtists: library.savedArtists,
-            history: library.history
+            history: library.history, likedImportIssues: library.likedImportIssues
         )
     }
 

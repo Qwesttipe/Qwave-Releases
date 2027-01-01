@@ -32,7 +32,7 @@ enum LibraryMigrationPlan: SchemaMigrationPlan {
 typealias LibraryRecord = LibrarySchemaV1.LibraryRecord
 
 enum LibraryList: String, Sendable {
-    case liked, playlists, albums, artists, history, searches
+    case liked, playlists, albums, artists, history, searches, likedImportIssues
 }
 
 /// The library's file. Every call opens its own context, so writes can run on any thread.

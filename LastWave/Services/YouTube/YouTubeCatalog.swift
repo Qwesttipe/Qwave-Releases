@@ -47,7 +47,11 @@ struct YouTubeCatalog: MusicCatalog {
         var fields: InnerTube.Fields = ["query": query]
         if let filter = Self.filter(scope) { fields["params"] = filter }
         let root = try await post("search", fields)
-        let sections = root["contents", "tabbedSearchResultsRenderer", "tabs"].array.first?["tabRenderer", "content", "sectionListRenderer", "contents"].array ?? []
+        // Empty sections are a valid answer. An error payload or missing page is a service failure.
+        guard !root["error"].exists,
+              let tab = root["contents", "tabbedSearchResultsRenderer", "tabs"].array.first,
+              tab["tabRenderer", "content", "sectionListRenderer"].exists else { throw URLError(.badServerResponse) }
+        let sections = tab["tabRenderer", "content", "sectionListRenderer", "contents"].array
 
         var results = SearchResults()
         var items: [CatalogItem] = []

@@ -12,7 +12,9 @@ final class PlaylistImporter: PlaylistImporting {
     @ObservationIgnored private let pages: PublicPlaylists
     @ObservationIgnored private var work: Task<Void, Never>?
 
-    private static let searchesAtOnce = 4
+    private(set) var repairing: ImportTarget?
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var previous: ImportResult?
 
     init(catalog: any MusicCatalog, library: any LibraryStoring, accounts: any AccountManaging, pages: PublicPlaylists = PublicPlaylists()) {
         self.catalog = catalog
@@ -21,38 +23,190 @@ final class PlaylistImporter: PlaylistImporting {
         self.pages = pages
     }
 
+    @ObservationIgnored private var pendingList: ImportedList?
+
     func start(_ source: ImportSource) {
+        begin(nil) {
+            let list = try await self.read(source)
+            try Task.checkCancellation()
+            if case .likedSongs = source { return try await self.run(list, likes: true) }
+            if self.library.playlists.contains(where: { $0.hasSameName(as: list.title) }) {
+                // Keep the parsed value, not the file URL. The temporary CSV may now be removed.
+                self.pendingList = list
+                self.state = .destination(list.title)
+                return nil
+            }
+            return try await self.run(list)
+        }
+    }
+
+    func selectDestination(_ id: UserPlaylist.ID?) {
+        guard case .destination = state, let list = pendingList else { return }
+        pendingList = nil
+        state = .idle
+        begin(id.map(ImportTarget.playlist)) {
+            try await self.run(list, addingTo: id)
+        }
+    }
+
+    private func begin(_ target: ImportTarget?, operation: @escaping @MainActor () async throws -> ImportResult?) {
         guard !state.isRunning else { return }
+        previous = nil
+        if let target, case .finished(let result) = state, result.target == target { previous = result }
+        repairing = target
+        generation = UUID()
+        let token = generation
         state = .reading
         work = Task {
+            defer {
+                if generation == token { work = nil; previous = nil }
+            }
             do {
-                let result = try await run(source)
-                if !Task.isCancelled { state = .finished(result) }
+                try Task.checkCancellation()
+                let result = try await operation()
+                if let result, !Task.isCancelled, generation == token { state = .finished(result) }
             } catch {
-                if !Task.isCancelled { state = .failed(displayError(error)) }
+                if !Task.isCancelled, generation == token { state = .failed(displayError(error)) }
             }
         }
     }
 
     func reset() {
+        generation = UUID()
         work?.cancel()
-        state = .idle
+        pendingList = nil
+        work = nil
+        repairing = nil
+        state = previous.map(ImportState.finished) ?? .idle
+        previous = nil
     }
 
-    private func run(_ source: ImportSource) async throws -> ImportResult {
-        let list = try await read(source)
+    private func run(_ list: ImportedList, likes: Bool = false, addingTo id: UserPlaylist.ID? = nil) async throws -> ImportResult {
+        let rows: [ImportedRow]
+        if let id {
+            guard let existing = library.playlists.first(where: { $0.id == id && $0.hasSameName(as: list.title) }) else {
+                throw LastWaveError.notFound(L("Playlist no longer available.", "Плейлист больше недоступен."))
+            }
+            rows = await Self.unmatched(list.rows, in: existing.tracks)
+        } else {
+            rows = list.rows
+        }
         try Task.checkCancellation()
-        let (found, missing) = try await match(list)
+        let (found, missing) = try await match(rows, title: list.title)
         try Task.checkCancellation()
         let tracks = MusicParser.unique(list.tracks + found)
-        guard !tracks.isEmpty else { throw LastWaveError.notFound("None of these songs could be found on YouTube Music.") }
+        if let id {
+            guard let existing = library.playlists.first(where: { $0.id == id }) else {
+                throw LastWaveError.notFound(L("Playlist no longer exists.", "Плейлист удалён."))
+            }
+            // Keep unresolved rows from other files. Only this import's rows supersede older results.
+            var known = Set(list.rows)
+            let older = (existing.importIssues ?? []).filter { known.insert($0.row).inserted }
+            // The new export can credit the same recording with a different spelling.
+            let keep = older.isEmpty ? Set<ImportedRow>() : Set(await Self.unmatched(older.map(\.row), in: existing.tracks + tracks))
+            try Task.checkCancellation()
+            guard let current = library.playlists.first(where: { $0.id == id }) else {
+                throw LastWaveError.notFound(L("Playlist no longer exists.", "Плейлист удалён."))
+            }
+            let issues = missing + older.filter { keep.contains($0.row) }
+            let count = current.tracks.count
+            library.applyImport(tracks, remaining: issues, to: id, partial: list.isCutShort)
+            let added = (library.playlists.first { $0.id == id }?.tracks.count ?? count) - count
+            return ImportResult(title: current.displayName, found: added, missing: issues, isCutShort: list.isCutShort,
+                                playlistID: id, isRepair: true)
+        }
+        guard !tracks.isEmpty || !missing.isEmpty else { throw LastWaveError.notFound("None of these songs could be found on YouTube Music.") }
         var result = ImportResult(title: list.title, found: tracks.count, missing: missing, isCutShort: list.isCutShort)
-        if case .likedSongs = source {
+        if likes {
             library.merge(LibraryBackup(liked: tracks))
+            // This run supersedes every row it looked up, including successes.
+            var known = Set(list.rows)
+            let older = library.likedImportIssues.filter { known.insert($0.row).inserted }
+            result.missing = missing + older
+            library.setLikedImportIssues(result.missing)
         } else {
-            result.playlistID = library.createPlaylist(named: list.title, tracks: tracks).id
+            // Even a completely interrupted search can be resumed on the same playlist.
+            let id = library.createPlaylist(named: list.title, tracks: tracks).id
+            result.playlistID = id
+            if !list.rows.isEmpty { library.applyImport([], remaining: missing, to: id, partial: list.isCutShort) }
         }
         return result
+    }
+
+    // MARK: Repair an existing list
+
+    func retry(_ target: ImportTarget, original: [ImportedRow]?) {
+        guard !state.isRunning else { return }
+        let title: String
+        let rows: [ImportedRow]
+        let current: [Track]
+        switch target {
+        case .playlist(let id):
+            guard let playlist = library.playlists.first(where: { $0.id == id }) else { return }
+            title = playlist.displayName
+            rows = original ?? playlist.importIssues?.map(\.row) ?? []
+            current = playlist.tracks
+        case .likes:
+            title = L("Liked Songs", "Любимые треки")
+            rows = library.likedImportIssues.map(\.row)
+            current = library.liked
+        }
+        guard !rows.isEmpty else { return }
+        begin(target) {
+            let needed = await Self.unmatched(rows, in: current)
+            try Task.checkCancellation()
+            let (tracks, issues) = try await self.match(needed, title: title)
+            try Task.checkCancellation()
+            var result = ImportResult(title: title, found: 0, missing: issues, isCutShort: false, isRepair: true)
+            switch target {
+            case .playlist(let id):
+                guard let list = self.library.playlists.first(where: { $0.id == id }) else {
+                    throw LastWaveError.notFound(L("Playlist no longer exists.", "Плейлист удалён."))
+                }
+                result.playlistID = id
+                result.title = list.displayName
+                let before = list.tracks.count
+                result.isCutShort = original == nil && list.importWasPartial == true
+                self.library.applyImport(tracks, remaining: issues, to: id, partial: result.isCutShort)
+                result.found = (self.library.playlists.first { $0.id == id }?.tracks.count ?? before) - before
+            case .likes:
+                let before = self.library.liked.count
+                self.library.merge(LibraryBackup(liked: tracks))
+                self.library.setLikedImportIssues(issues)
+                result.found = self.library.liked.count - before
+            }
+            return result
+        }
+    }
+
+    nonisolated private static func unmatched(_ rows: [ImportedRow], in tracks: [Track]) async -> [ImportedRow] {
+        SongFinder.unmatched(rows, in: tracks)
+    }
+
+    func choose(_ track: Track, for issue: ImportIssue, in target: ImportTarget) -> Bool {
+        guard !state.isRunning, track.podcast == nil else { return false }
+        let added: Bool
+        let remaining: [ImportIssue]
+        switch target {
+        case .playlist(let id):
+            guard let list = library.playlists.first(where: { $0.id == id }),
+                  let pending = list.importIssues, pending.contains(issue) else { return false }
+            remaining = pending.filter { $0.id != issue.id }
+            added = !list.tracks.contains { $0.id == track.id }
+            library.applyImport([track], remaining: remaining, to: id, partial: nil)
+        case .likes:
+            guard library.likedImportIssues.contains(issue) else { return false }
+            remaining = library.likedImportIssues.filter { $0.id != issue.id }
+            added = !library.isLiked(track.id)
+            library.setLiked(track, true)
+            library.setLikedImportIssues(remaining)
+        }
+        if case .finished(var result) = state, result.target == target {
+            result.missing = remaining
+            if added { result.found += 1 }
+            state = .finished(result)
+        }
+        return true
     }
 
     // MARK: Reading
@@ -103,43 +257,28 @@ final class PlaylistImporter: PlaylistImporting {
 
     // MARK: Matching
 
-    private func match(_ list: ImportedList) async throws -> (found: [Track], missing: [String]) {
-        let rows = list.rows
+    private func match(_ rows: [ImportedRow], title: String) async throws -> ([Track], [ImportIssue]) {
         guard !rows.isEmpty else { return ([], []) }
-        state = .matching(title: list.title, done: 0, total: rows.count)
-        let finder = SongFinder(catalog: catalog)
-        var found = [Track?](repeating: nil, count: rows.count)
-        var lastError: (any Error)?
-        var failures = 0
-        await withTaskGroup(of: (Int, Result<Track?, any Error>).self) { group in
-            var next = 0
-            func search() {
-                guard next < rows.count, !Task.isCancelled else { return }
-                let index = next
-                next += 1
-                group.addTask {
-                    do { return (index, .success(try await finder.find(rows[index]))) } catch { return (index, .failure(error)) }
-                }
-            }
-            for _ in 0..<Self.searchesAtOnce { search() }
-            var done = 0
-            for await (index, answer) in group {
-                done += 1
-                switch answer {
-                case .success(let track): found[index] = track
-                case .failure(let error):
-                    failures += 1
-                    lastError = error
-                }
-                if !Task.isCancelled { state = .matching(title: list.title, done: done, total: rows.count) }
-                search()
+        let token = generation
+        state = .matching(title: title, done: 0, total: rows.count)
+        let answers = try await ImportBatch(catalog: catalog).run(rows) { [weak self] done, total, retry in
+            guard let self, self.generation == token, self.state.isRunning else { return }
+            self.state = .matching(title: title, done: done, total: total, retry: retry)
+        }
+        try Task.checkCancellation()
+        guard answers.count == rows.count else { throw LastWaveError.badResponse(L("Incomplete search.", "Поиск завершён не полностью.")) }
+        var tracks = [Track]()
+        var missing = [ImportIssue]()
+        var matched = Set<ImportedRow>()
+        var seen = Set<ImportedRow>()
+        for (row, answer) in zip(rows, answers) {
+            switch answer {
+            case .success(let track):
+                if matched.insert(row).inserted { tracks.append(track) }
+            case .failure(let reason):
+                if seen.insert(row).inserted { missing.append(ImportIssue(row: row, reason: reason)) }
             }
         }
-        // A few unanswered searches count as not found. Many mean that something is wrong, and half a playlist helps nobody.
-        if let lastError, failures * 5 > rows.count { throw lastError }
-        let missing = zip(rows, found).filter { $1 == nil }.map { row, _ in
-            [row.title.isEmpty ? row.videoID ?? "" : row.title, row.artist].filter { !$0.isEmpty }.joined(separator: " – ")
-        }
-        return (found.compactMap(\.self), missing)
+        return (tracks, missing.filter { !matched.contains($0.row) })
     }
 }

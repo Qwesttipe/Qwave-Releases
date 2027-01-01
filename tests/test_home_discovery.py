@@ -49,9 +49,12 @@ episode.podcast = PodcastRef(title: "Talk")
 let saved = ArtistSummary(id: "b", name: "Two", artworkURL: URL(string: "demo://artist/b"))
 let local = HomeDiscovery(saved: [saved], liked: [solo, duet], recent: [episode, solo, unrelated],
                           playlists: [[guest, duet]])
-precondition(local.artists.map(\.id) == ["b", "a", "c"])
+precondition(local.artists.map(\.id) == ["b"])
 precondition(local.artists[0].artworkURL == saved.artworkURL)
-precondition(local.artists[1].artworkURL == solo.artworkURL)
+let unfollowed = HomeDiscovery(saved: [], liked: [solo, duet], recent: [episode, solo, unrelated],
+                               playlists: [[guest, duet]])
+precondition(unfollowed.artists.isEmpty)
+precondition(unfollowed.mixes == local.mixes)
 precondition(local.mixes.count == 1)
 precondition(local.mixes[0].name == "One")
 precondition(local.mixes[0].tracks.map(\.id) == ["solo", "guest", "duet"])
@@ -62,14 +65,11 @@ precondition(sparse.mixes.isEmpty)
 let noPortrait = HomeDiscovery(saved: [ArtistSummary(id: "a", name: "One")], liked: [solo])
 precondition(noPortrait.artists.first?.artworkURL == solo.artworkURL)
 let albumsOnly = HomeDiscovery(albums: [AlbumSummary(id: "r", title: "Record", artists: [a])])
-precondition(albumsOnly.artists.map(\.id) == ["a"] && albumsOnly.mixes.isEmpty)
+precondition(albumsOnly.artists.isEmpty && albumsOnly.mixes.isEmpty)
 let invalid = song("bad", [ArtistRef(id: " ", name: " ")])
 precondition(HomeDiscovery(liked: [invalid, episode]).artists.isEmpty)
 let byName = HomeDiscovery(recent: [song("l1", [unnamed]), song("l2", [unnamed]), song("l3", [unnamed])])
 precondition(byName.artists.isEmpty && byName.mixes.count == 1)
-let shelf = Shelf(id: "home", title: "", style: .cards,
-                  items: [.artist(saved), .track(guest), .track(solo), .track(song("l4", [unnamed]))])
-precondition(HomeDiscovery.catalogArtists(in: [shelf]).map(\.id) == ["b", "a"])
 precondition(HomeDiscovery().mixes.isEmpty)
 
 var songs: [Track] = []
@@ -78,7 +78,7 @@ for id in 0..<18 {
     for index in 0..<25 { songs.append(song("\(id)-\(index)", [ref])) }
 }
 let many = HomeDiscovery(playlists: [songs])
-precondition(many.artists.count == 12 && many.mixes.count == 4)
+precondition(many.artists.isEmpty && many.mixes.count == 4)
 precondition(many.mixes.allSatisfy { $0.tracks.count == 20 })
 precondition(many.mixes == HomeDiscovery(playlists: [songs]).mixes)
 ''', encoding="utf-8")

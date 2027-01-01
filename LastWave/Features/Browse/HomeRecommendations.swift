@@ -26,15 +26,13 @@ struct DiscoveryInputs: Equatable {
 
 struct HomeRecommendations: View {
     let local: HomeDiscovery
-    let model: HomeModel?
     @Binding var selectedMix: ArtistMix?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let artists = local.artists.isEmpty ? HomeDiscovery.catalogArtists(in: model?.shelves ?? []) : local.artists
-        if !artists.isEmpty {
+        if !local.artists.isEmpty {
             row(L("Artists", "Исполнители")) {
-                ForEach(artists) { artist in
+                ForEach(local.artists) { artist in
                     let side = typeSize.isAccessibilitySize ? Metrics.cardArtwork : 2 * Metrics.rowArtwork
                     NavigationLink(value: Route.artist(artist)) {
                         VStack(spacing: 8) {
@@ -103,26 +101,9 @@ private extension ArtistMix {
 
 struct ArtistMixView: View {
     let mix: ArtistMix
-    var body: some View { ArtistTrackList(title: mix.title, tracks: mix.tracks) }
-}
-
-struct ArtistTrackList: View {
-    let title: String
-    let tracks: [Track]
-    @Environment(AppServices.self) private var services
 
     var body: some View {
-        List {
-            PlayButtons(tracks: tracks)
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                TrackRow(track: track) { services.player.play(tracks, startingAt: index) }
-                    .cardRow(index: index, count: tracks.count, isPadded: true)
-                    .queueSwipe(track, player: services.player)
-            }
-        }
-        .waveList()
-        .wavePage()
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        TrackPlaybackList(tracks: mix.tracks)
+            .navigationTitle(mix.title)
     }
 }

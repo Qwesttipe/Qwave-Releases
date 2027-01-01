@@ -13,10 +13,10 @@ struct HomeView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Metrics.sectionGap) {
                 Greeting()
-                HomeRecommendations(local: discovery, model: model, selectedMix: $selectedMix)
+                QuickAccess()
+                HomeRecommendations(local: discovery, selectedMix: $selectedMix)
                 let seeds = InfiniteRadio.seeds(liked: services.library.liked, history: services.library.history, on: .now)
                 if !seeds.isEmpty { InfiniteRadio(seeds: seeds).padding(.horizontal, Metrics.margin) }
-                QuickAccess()
                 if let model { shelves(model) } else { loader }
             }
             .padding(.top, Metrics.gridGap)
@@ -203,7 +203,6 @@ struct InfiniteRadio: View {
 }
 
 private struct QuickAccess: View {
-    @Environment(\.libraryArtists) private var libraryArtists
     @Environment(AppServices.self) private var services
     @Environment(\.horizontalSizeClass) private var sizeClass
     @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 132
@@ -224,14 +223,14 @@ private struct QuickAccess: View {
     private func tiles(width: CGFloat?) -> some View {
         let library = services.library
         return HStack(spacing: 12) {
-            tile(L("Liked Songs", "Любимые"), "heart.fill", .pink, library.liked.count.formatted(), .likedSongs, width)
-            tile(L("Artists", "Исполнители"), "music.mic", .teal, libraryArtists.count.formatted(.number.locale(QwaveLanguage.current.locale)), .savedArtists, width)
-            tile(L("History", "История"), "clock.fill", .indigo, library.history.count.formatted(), .history, width)
-            tile(L("Albums", "Альбомы"), "square.stack.fill", .orange, library.savedAlbums.count.formatted(), .savedAlbums, width)
+            tile(L("Liked Songs", "Любимые"), "heart.fill", .pink, library.liked.count, .likedSongs, width)
+            tile(L("Artists", "Исполнители"), "music.mic", .teal, library.savedArtists.count, .savedArtists, width)
+            tile(L("Recent", "Недавнее"), "clock.fill", .indigo, library.recentSongs.count, .recentSongs, width)
+            tile(L("Albums", "Альбомы"), "square.stack.fill", .orange, library.savedAlbums.count, .savedAlbums, width)
         }
     }
 
-    private func tile(_ title: String, _ symbol: String, _ color: Color, _ detail: String, _ route: Route, _ width: CGFloat?) -> some View {
+    private func tile(_ title: String, _ symbol: String, _ color: Color, _ count: Int, _ route: Route, _ width: CGFloat?) -> some View {
         NavigationLink(value: route) {
             VStack(alignment: .leading, spacing: 10) {
                 QuietField(color: color)
@@ -240,7 +239,8 @@ private struct QuickAccess: View {
                     .clipShape(.rect(cornerRadius: Metrics.cardRadius - 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.subheadline.weight(.semibold))
-                    Text(detail).font(.footnote).foregroundStyle(Color.waveSecondary)
+                    Text(count.formatted(.number.locale(QwaveLanguage.current.locale)))
+                        .font(.footnote).foregroundStyle(Color.waveSecondary)
                 }
                 .lineLimit(2)
                 .minimumScaleFactor(0.85)

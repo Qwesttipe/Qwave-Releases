@@ -20,12 +20,16 @@ struct SpotifyExport: Sendable {
 
     private static let limit = 25 * 1_024 * 1_024
     private typealias Object = [String: Any]
-    private let songs: [(artist: String, title: String)]
+    let songs: [(artist: String, title: String)]
     let title: String
     let skipped: Int
     var count: Int { songs.count }
 
     static func read(_ url: URL) throws -> [Self] {
+        try parse(readData(url))
+    }
+
+    static func readData(_ url: URL) throws -> Data {
         #if canImport(Darwin)
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -37,7 +41,7 @@ struct SpotifyExport: Sendable {
             guard data.count + chunk.count <= limit else { throw Problem.tooLarge }
             data.append(chunk)
         }
-        return try parse(data)
+        return data
     }
 
     static func parse(_ data: Data) throws -> [Self] {

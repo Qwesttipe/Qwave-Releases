@@ -30,6 +30,7 @@ struct ArtistView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 SaveButton(item: .artist(shown)) { $0(songs) }
+                    .labelStyle(.titleOnly)
                 if let link = CatalogItem.artist(shown).link { ShareLink(item: link) }
             }
         }

@@ -7,23 +7,31 @@ struct ArtistMix: Identifiable, Hashable, Sendable {
     let tracks: [Track]
 }
 
-/// Only uses library snapshots. The catalogue can supply artist links on first launch,
-/// but it never contributes to a personal mix.
+/// Artist cards represent subscriptions. Other library music still contributes to mixes.
 struct HomeDiscovery {
     let artists: [ArtistSummary]
     let mixes: [ArtistMix]
 
     init(saved: [ArtistSummary] = [], liked: [Track] = [], recent: [Track] = [],
          playlists: [[Track]] = [], albums: [AlbumSummary] = []) {
-        var cards = ArtistCards()
-        for artist in saved.prefix(12) { cards.add(artist) }
+        var cards = Array(saved.prefix(12))
+        // Older subscriptions sometimes lack a portrait. Borrow artwork only for a matching ID.
+        var missing = Set(cards.filter { $0.artworkURL == nil }.map(\.id))
+        func fillArtwork(_ credits: [ArtistRef], from artwork: URL?) {
+            guard !missing.isEmpty, let artwork else { return }
+            for credit in credits {
+                if let id = credit.id, missing.remove(id) != nil, let index = cards.firstIndex(where: { $0.id == id }) {
+                    cards[index].artworkURL = artwork
+                }
+            }
+        }
         var groups: [String: Group] = [:]
         var seen = Set<Track.ID>()
 
         func add(_ track: Track, weight: Int) {
             guard track.podcast == nil, !track.id.isEmpty, let lead = track.artists.first,
                   let key = Self.key(lead), seen.insert(track.id).inserted else { return }
-            cards.add(track.artists, artwork: track.artworkURL)
+            fillArtwork(track.artists, from: track.artworkURL)
             if groups[key] == nil { groups[key] = Group(name: lead.name, order: groups.count) }
             groups[key]?.score += weight
             groups[key]?.songs.append(track)
@@ -33,8 +41,8 @@ struct HomeDiscovery {
         for song in liked.prefix(200) { add(song, weight: 3) }
         for song in recent.prefix(120) { add(song, weight: 2) }
         for song in playlists.prefix(12).joined().prefix(512) { add(song, weight: 1) }
-        for album in albums.prefix(12) { cards.add(album.artists, artwork: album.artworkURL) }
-        artists = cards.items
+        for album in albums.prefix(12) { fillArtwork(album.artists, from: album.artworkURL) }
+        artists = cards
 
         let ranked = groups.filter { $0.value.songs.count >= 2 }.sorted {
             let a = $0.value, b = $1.value
@@ -87,20 +95,6 @@ struct HomeDiscovery {
         mixes = result
     }
 
-    static func catalogArtists(in shelves: [Shelf]) -> [ArtistSummary] {
-        var cards = ArtistCards()
-        for item in shelves.lazy.flatMap(\.items).prefix(120) {
-            switch item {
-            case .artist(let artist): cards.add(artist)
-            case .track(let track) where track.podcast == nil: cards.add(track.artists, artwork: track.artworkURL)
-            case .album(let album): cards.add(album.artists, artwork: album.artworkURL)
-            default: break
-            }
-            if cards.items.count == 12 { break }
-        }
-        return cards.items
-    }
-
     private struct Group {
         let name: String
         let order: Int
@@ -114,26 +108,5 @@ struct HomeDiscovery {
         guard !name.isEmpty else { return nil }
         if let id = artist.id, !id.isEmpty { return "id:\(id)" }
         return "name:\(name.lowercased())"
-    }
-
-    private struct ArtistCards {
-        var items: [ArtistSummary] = []
-
-        mutating func add(_ artist: ArtistSummary) {
-            guard !artist.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !artist.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            if let index = items.firstIndex(where: { $0.id == artist.id }) {
-                if items[index].artworkURL == nil { items[index].artworkURL = artist.artworkURL }
-            } else if items.count < 12 {
-                items.append(artist)
-            }
-        }
-
-        mutating func add(_ credits: [ArtistRef], artwork: URL?) {
-            guard items.count < 12 || items.contains(where: { $0.artworkURL == nil }) else { return }
-            for credit in credits {
-                if let id = credit.id { add(ArtistSummary(id: id, name: credit.name, artworkURL: artwork)) }
-            }
-        }
     }
 }

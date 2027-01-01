@@ -6,16 +6,11 @@ struct RootView: View {
     @Environment(AppServices.self) private var services
     @Environment(\.scenePhase) private var scenePhase
     @State private var navigator = Navigator()
-    @State private var artists = LibraryArtists()
     @Namespace private var zoom
 
     var body: some View {
         shell
         .environment(navigator)
-        .environment(\.libraryArtists, artists)
-        .onChange(of: ArtistInputs(services.library), initial: true) { _, snapshot in
-            artists = snapshot.directory()
-        }
         .task(id: scenePhase) {
             // Only while the app is on screen; each of them leaves a pause of its own.
             while scenePhase == .active, !Task.isCancelled {
@@ -58,30 +53,6 @@ struct RootView: View {
         .clearOfBar(hasSong: services.player.current != nil)
         .tabItem { Label(tab.title, systemImage: tab.symbol) }
         .tag(tab)
-    }
-}
-
-extension EnvironmentValues {
-    @Entry var libraryArtists = LibraryArtists()
-}
-
-/// Changes to playback position, queue, and listening history do not invalidate this directory.
-private struct ArtistInputs: Equatable {
-    let saved: [ArtistSummary]
-    let liked: [Track]
-    let playlists: [UserPlaylist]
-    let albums: [AlbumSummary]
-
-    @MainActor
-    init(_ library: any LibraryStoring) {
-        saved = library.savedArtists
-        liked = library.liked
-        playlists = library.playlists
-        albums = library.savedAlbums
-    }
-
-    func directory() -> LibraryArtists {
-        LibraryArtists(saved: saved, liked: liked, playlists: playlists.map(\.tracks), albums: albums)
     }
 }
 

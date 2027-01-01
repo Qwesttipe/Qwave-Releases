@@ -10,6 +10,7 @@ struct UserPlaylistView: View {
     @State private var name = ""
     @State private var isRenaming = false
     @State private var isDeleting = false
+    @State private var showsRecovery = false
     @State private var isScrolled = false
 
     var body: some View {
@@ -56,6 +57,9 @@ struct UserPlaylistView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 if !playlist.tracks.isEmpty { EditButton() }
                 Menu(L("More", "Ещё"), systemImage: "ellipsis") {
+                    Button(L("Find missing songs", "Найти пропущенные треки"), systemImage: "magnifyingglass") {
+                        showsRecovery = true
+                    }
                     if !playlist.tracks.isEmpty {
                         SongSortPicker(sort: $sort, originalName: L("Playlist Order", "Порядок в плейлисте"))
                     }
@@ -65,7 +69,7 @@ struct UserPlaylistView: View {
                     }
                     Button(L("Delete Playlist…", "Удалить плейлист…"), systemImage: "trash", role: .destructive) { isDeleting = true }
                 }
-                .confirmationDialog(L("Delete “\(playlist.displayName)”?", "Удалить «\(playlist.displayName)»?"), isPresented: $isDeleting, titleVisibility: .visible) {
+                .confirmationDialog(playlist.deletionPrompt, isPresented: $isDeleting, titleVisibility: .visible) {
                     Button(L("Delete Playlist", "Удалить плейлист"), role: .destructive) {
                         dismiss()
                         services.library.deletePlaylist(id)
@@ -74,6 +78,7 @@ struct UserPlaylistView: View {
                 }
             }
         }
+        .sheet(isPresented: $showsRecovery) { ImportRecoveryView(target: .playlist(id)) }
         .playlistNameAlert(L("Rename Playlist", "Переименовать плейлист"), isPresented: $isRenaming, name: $name, confirm: L("Rename", "Переименовать"), fallback: playlist.displayName) {
             services.library.renamePlaylist(id, to: $0)
         }

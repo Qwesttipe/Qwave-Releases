@@ -20,7 +20,8 @@ class Qwave(unittest.TestCase):
         self.assertEqual(target["info"]["properties"]["CFBundleDisplayName"], "Qwave")
         self.assertNotIn("entitlements", target)
         self.assertNotIn("dependencies", target)
-        self.assertEqual(project["settings"]["base"]["MARKETING_VERSION"], "0.2.1")
+        self.assertEqual(project["settings"]["base"]["MARKETING_VERSION"], "0.2.3")
+        self.assertEqual(project["settings"]["base"]["CURRENT_PROJECT_VERSION"], "5")
         self.assertEqual(project["options"]["deploymentTarget"]["iOS"], "17.0")
 
     def test_player(self):

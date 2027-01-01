@@ -7,6 +7,7 @@ import SwiftUI
 @Observable
 final class LibraryStore: LibraryStoring {
     private(set) var liked: [Track]
+    private(set) var likedImportIssues: [ImportIssue]
     private(set) var playlists: [UserPlaylist]
     private(set) var savedAlbums: [AlbumSummary]
     private(set) var savedArtists: [ArtistSummary]
@@ -28,6 +29,7 @@ final class LibraryStore: LibraryStoring {
         self.database = database
         let liked = database.entries(of: .liked, as: Track.self)
         self.liked = liked
+        likedImportIssues = database.entries(of: .likedImportIssues, as: [ImportIssue].self).first ?? []
         likedIDs = Set(liked.map(\.id))
         playlists = database.entries(of: .playlists, as: UserPlaylist.self)
         savedAlbums = database.entries(of: .albums, as: AlbumSummary.self)
@@ -42,6 +44,11 @@ final class LibraryStore: LibraryStoring {
     // MARK: Likes and saved items
 
     func isLiked(_ trackID: Track.ID) -> Bool { likedIDs.contains(trackID) }
+
+    func setLikedImportIssues(_ issues: [ImportIssue]) {
+        likedImportIssues = issues
+        write(.put(.likedImportIssues, id: "pending", date: .now, movesToTop: false, issues))
+    }
 
     func setLiked(_ track: Track, _ liked: Bool) {
         guard liked != isLiked(track.id) else { return }
@@ -101,6 +108,13 @@ final class LibraryStore: LibraryStoring {
 
     func add(_ tracks: [Track], to id: UserPlaylist.ID) { edit(id) { $0.tracks += tracks } }
 
+    func applyImport(_ tracks: [Track], remaining: [ImportIssue], to id: UserPlaylist.ID, partial: Bool?) {
+        edit(id) {
+            $0.applyImport(tracks, remaining: remaining)
+            if let partial { $0.importWasPartial = partial }
+        }
+    }
+
     func removeTracks(at offsets: IndexSet, from id: UserPlaylist.ID) { edit(id) { $0.tracks.remove(atOffsets: offsets) } }
 
     func moveTracks(in id: UserPlaylist.ID, fromOffsets source: IndexSet, toOffset destination: Int) {
@@ -146,10 +160,18 @@ final class LibraryStore: LibraryStoring {
             write(.putAll(.artists, rows(artists)))
         }
 
+        if likedImportIssues.isEmpty, let issues = backup.likedImportIssues, !issues.isEmpty {
+            setLikedImportIssues(issues)
+        }
         for playlist in backup.playlists {
             guard let mine = playlists.first(where: { $0.id == playlist.id }) else { continue }
             let missing = new(playlist.tracks, notIn: mine.tracks)
-            if !missing.isEmpty { add(missing, to: mine.id) }
+            if !missing.isEmpty || (mine.importIssues == nil && playlist.importIssues != nil) {
+                edit(mine.id) {
+                    $0.tracks += missing
+                    $0.restoreReport(from: playlist)
+                }
+            }
         }
         let lists = new(backup.playlists, notIn: playlists)
         if !lists.isEmpty {

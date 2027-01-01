@@ -19,10 +19,9 @@ struct TabBackButton: View {
 enum Route: Hashable {
     case album(AlbumSummary)
     case artist(ArtistSummary)
-    case localArtist(String)
     case playlist(PlaylistSummary)
     case userPlaylist(UserPlaylist.ID)
-    case likedSongs, history, savedAlbums, savedArtists
+    case likedSongs, recentSongs, history, savedAlbums, savedArtists, myPlaylists
     case settings, profile, equalizer, headphones, mixing, scrobbling, accounts, importing
     /// Playlists of a connected account, to import from.
     case accountPlaylists(MusicService)
@@ -95,11 +94,12 @@ extension View {
             switch route {
             case .album(let album): AlbumView(summary: album)
             case .artist(let artist): ArtistView(summary: artist)
-            case .localArtist(let name): LibraryArtistSongs(name: name)
             case .playlist(let playlist): PlaylistView(summary: playlist)
             case .userPlaylist(let id): UserPlaylistView(id: id)
             case .likedSongs: LikedSongsView()
+            case .recentSongs: RecentSongsView()
             case .history: HistoryView()
+            case .myPlaylists: MyPlaylistsView()
             case .savedAlbums: SavedAlbumsView()
             case .savedArtists: SavedArtistsView()
             case .settings: SettingsView()

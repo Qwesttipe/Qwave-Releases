@@ -70,6 +70,8 @@ struct ImportView: View {
             }
             .disabled(importer.state.isRunning || preparing)
         }
+        // A selection far down a multi-list export must reveal the decision card at the top.
+        .id(importer.state.isRunning)
         .navigationTitle(L("Import Playlists", "Импорт плейлистов"))
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: Self.fileTypes) { result in
@@ -170,6 +172,7 @@ struct ImportView: View {
 
 private struct ImportStateCard: View {
     let state: ImportState
+    @State private var review: ImportTarget?
 
     @Environment(AppServices.self) private var services
     @Environment(Navigator.self) private var navigator
@@ -184,12 +187,9 @@ private struct ImportStateCard: View {
                     Text(L("Reading the playlist", "Чтение плейлиста"))
                 }
                 Button(L("Cancel", "Отмена")) { services.importer.reset() }.secondaryAction()
-            case .matching(let title, let done, let total):
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(title).waveFont(.section)
-                    ProgressView(value: Double(done), total: Double(max(total, 1))).tint(Color.waveAccent)
-                    Text(L("\(done) of \(songCount(total))", "Обработано треков — \(done) из \(total)")).font(.subheadline).monospacedDigit().foregroundStyle(Color.waveSecondary)
-                }
+            case .destination(let title): chooseDestination(title)
+            case .matching(let title, let done, let total, let retry):
+                ImportProgress(title: title, done: done, total: total, retry: retry)
                 Button(L("Cancel", "Отмена")) { services.importer.reset() }.secondaryAction()
             case .finished(let result): finished(result)
             case .failed(let problem):
@@ -198,13 +198,46 @@ private struct ImportStateCard: View {
             }
         }
         .waveCard()
+        .sheet(item: $review) { ImportRecoveryView(target: $0) }
+    }
+
+    @ViewBuilder
+    private func chooseDestination(_ title: String) -> some View {
+        Text(L("“\(title)” already exists", "«\(title)» уже есть в медиатеке")).waveFont(.section)
+        Text(L("Choose a playlist to append missing songs. Existing songs stay in order. Songs you removed may return.",
+               "Выберите плейлист, чтобы добавить недостающие треки в конец. Порядок сохранится. Удалённые вручную песни могут вернуться."))
+            .font(.subheadline).foregroundStyle(Color.waveSecondary)
+        ForEach(services.library.playlists.filter { $0.hasSameName(as: title) }) { match in
+            Button {
+                services.importer.selectDestination(match.id)
+            } label: {
+                HStack(spacing: 12) {
+                    Artwork(track: match.tracks.first, side: Metrics.rowArtwork)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L("Add to “\(match.displayName)”", "Дополнить «\(match.displayName)»"))
+                        Text(songCount(match.tracks.count)).font(.subheadline).foregroundStyle(Color.waveSecondary)
+                    }
+                    Spacer()
+                    Image(systemName: "plus.circle").foregroundStyle(Color.waveAccent)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+        Button(L("Create a separate copy", "Создать отдельную копию")) {
+            services.importer.selectDestination(nil)
+        }.secondaryAction()
+        Button(L("Cancel", "Отмена")) { services.importer.reset() }.secondaryAction()
     }
 
     @ViewBuilder
     private func finished(_ result: ImportResult) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(result.title).waveFont(.section)
-            Text(L("\(songCount(result.found)) imported", "Импортировано треков — \(result.found)")).font(.subheadline).foregroundStyle(Color.waveSecondary)
+            Text(result.isRepair
+                 ? L("Added \(songCount(result.found))", "Добавлено треков — \(result.found)")
+                 : L("\(songCount(result.found)) imported", "Импортировано треков — \(result.found)"))
+                .font(.subheadline).foregroundStyle(Color.waveSecondary)
             if result.isCutShort {
                 Text(L(
                     "The public page only lists the first songs. To import the full playlist, choose an exported file.",
@@ -215,15 +248,10 @@ private struct ImportStateCard: View {
             }
         }
         if !result.missing.isEmpty {
-            DisclosureGroup(L("\(songCount(result.missing.count)) not found", "Не найдено треков — \(result.missing.count)")) {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(result.missing.enumerated()), id: \.offset) { Text($1) }
-                }
-                .font(.subheadline)
-                .foregroundStyle(Color.waveSecondary)
-                .padding(.top, 8)
-            }
-            .tint(.primary)
+            ImportIssueCounts(issues: result.missing)
+            Button(L("Find missing songs", "Найти пропущенные треки"), systemImage: "magnifyingglass") {
+                review = result.target
+            }.secondaryAction()
         }
         HStack(spacing: 8) {
             Button(L("Open", "Открыть")) {

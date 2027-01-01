@@ -28,3 +28,8 @@ local/
 Spotify Extended Streaming History/
 Playlist[0-9]*.json
 YourLibrary.json
+# Local Qwave exports, artist subscriptions and listening data
+/Qwave-*.json
+/Spotify*.json
+/Follow*.json
+*.mobileconfig

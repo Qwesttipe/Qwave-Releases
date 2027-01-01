@@ -1,5 +1,25 @@
 import SwiftUI
 
+/// Read-only playlists with a unique row per song, such as Recent and personal mixes.
+struct TrackPlaybackList: View {
+    let tracks: [Track]
+    @Environment(AppServices.self) private var services
+
+    var body: some View {
+        List {
+            if !tracks.isEmpty { PlayButtons(tracks: tracks) }
+            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                TrackRow(track: track) { services.player.play(tracks, startingAt: index) }
+                    .cardRow(index: index, count: tracks.count, isPadded: true)
+                    .queueSwipe(track, player: services.player)
+            }
+        }
+        .waveList()
+        .wavePage()
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 /// Play and Shuffle above song rows that can be sorted, filtered, removed and, in stored order, moved.
 struct SongList<Header: View>: View {
     let tracks: [Track]

@@ -75,7 +75,7 @@ enum SongMatcher {
     // MARK: Scoring
 
     /// Nil when `found` is a different recording.
-    static func score(_ found: SongIdentity, for song: SongIdentity) -> Int? {
+    static func score(_ found: SongIdentity, for song: SongIdentity, importing: Bool = false) -> Int? {
         let artist = nonEmpty(cleanForSearch(song.artist), or: song.artist)
         let got = parse(found.title, artist: found.artist, album: found.album)
         // "Film - Song" and "Song - Remix" look alike: when the usual reading misses, take the head as the title.
@@ -95,19 +95,33 @@ enum SongMatcher {
         let extra = gotVersions.subtracting(wantedVersions)
         guard wantedVersions.isSubset(of: gotVersions), extra.isSubset(of: softVersions) else { return nil }
 
-        let wantedKinds = kinds(in: song.title, artist: artist).union(kinds(in: song.album).subtracting(["cover"]))
+        let ignoreInCredits: Set<String> = importing ? [] : ["cover"]
+        let wantedKinds = kinds(in: song.title, artist: artist).union(kinds(in: song.album).subtracting(ignoreInCredits))
         let gotKinds = kinds(in: found.title, artist: artist)
-            .union(kinds(in: found.album).union(kinds(in: found.artist)).subtracting(["cover"]))
+            .union(kinds(in: found.album).union(kinds(in: found.artist)).subtracting(ignoreInCredits))
         guard gotKinds.isSubset(of: wantedKinds) else { return nil }
 
         let isExact = wanted.core == got.core
+        let offBy = song.duration > 0 && found.duration > 0 ? abs(song.duration - found.duration) : nil
+        if importing, !isExact, (offBy ?? Int.max) > 2 { return nil }
         let isPhonetic = foldTransliteration(wanted.core) == foldTransliteration(got.core)
         let distance = isExact ? 0 : editDistance(wanted.core, got.core)
         let shortest = min(wanted.core.utf16.count, got.core.utf16.count)
         guard isExact || isPhonetic || (shortest >= 7 && distance <= (shortest >= 14 ? 2 : 1)) else { return nil }
 
-        let isArtistMatch = isSameArtist(artist, found.artist)
-        let offBy = song.duration > 0 && found.duration > 0 ? abs(song.duration - found.duration) : nil
+        let isArtistMatch: Bool
+        var fullCredits = false
+        if importing {
+            let credits = compareCredits(song.artist, found.artist)
+            guard credits != .different else { return nil }
+            // A solo hit must not win a duet search on the strength of the title alone.
+            if credits == .missing, (offBy ?? Int.max) > 2, albumScore(song.album, found.album) != 500 { return nil }
+            fullCredits = credits == .full
+            if let offBy, offBy > 12 { return nil }
+            isArtistMatch = true
+        } else {
+            isArtistMatch = isSameArtist(artist, found.artist)
+        }
         if !isArtistMatch {
             // Labels, composers and channels often stand in for the singer: then only a same-length master will do.
             guard isExact || isPhonetic, let offBy, offBy <= 2,
@@ -126,6 +140,7 @@ enum SongMatcher {
         var score = 1_000 - distance * 30
         score += isExact ? 400 : isPhonetic ? 200 : 0
         score += isArtistMatch ? 300 : -300
+        if fullCredits { score += 200 }
         if !wanted.context.isDisjoint(with: got.context) { score += 200 }
         // A single is named after its song. The same recording on an album is as good, and often the better master.
         let isSingle = normalize(cleanForSearch(song.album)) == normalize(cleanForSearch(song.title))
@@ -171,7 +186,8 @@ enum SongMatcher {
     /// `headIsTitle` reads "Head - Tail" as Spotify writes it ("Help! - Remastered 2009"), unless the head is the artist.
     static func parse(_ raw: String, artist: String = "", album: String = "", headIsTitle: Bool = false) -> TitleParts {
         var parts = TitleParts()
-        var text = raw.lowercased().replacingOccurrences(of: "&", with: " and ").replacingOccurrences(of: "$", with: "s")
+        var text = raw.lowercased().replacingOccurrences(of: "ё", with: "е")
+            .replacingOccurrences(of: "&", with: " and ").replacingOccurrences(of: "$", with: "s")
 
         // Video titles put the song first: "Vaaroon Forever (Official Video) | Mirzapur | Shreya Ghoshal".
         // Later segments are context, and versions only when they hold nothing but version words.
@@ -206,6 +222,11 @@ enum SongMatcher {
             let head = text[..<dash.range.lowerBound].trimmingCharacters(in: .whitespaces)
             let tail = text[dash.range.upperBound...].trimmingCharacters(in: .whitespaces)
             if head.isEmpty || tail.isEmpty { break }
+            // A hyphen inside a word ("Где-то") is punctuation, not a title separator.
+            if dash[0] == "-", !isName(head, artist: artist, album: ""), !isMetadata(tail) {
+                text.replaceSubrange(dash.range, with: " ")
+                continue
+            }
             let keepsHead = (headIsTitle && !isName(head, artist: artist, album: ""))
                 || (!isName(head, artist: artist, album: album) && (isName(tail, artist: artist, album: album) || isMetadata(tail)))
             classify(keepsHead ? tail : head, into: &parts)
@@ -214,6 +235,10 @@ enum SongMatcher {
 
         text = featuring.replacing(in: text, with: " ")
         parts.words = bareWords(text).filter { $0 != "and" }
+        // Some titles are entirely symbolic (e.g. ∞). Keep the exact symbol instead of an empty key.
+        if parts.words.isEmpty, text.rangeOfCharacter(from: .symbols) != nil {
+            parts.words = [text.trimmingCharacters(in: .whitespacesAndNewlines)]
+        }
         while parts.words.count > 1, let last = parts.words.last, trailingNoise.contains(last) { parts.words.removeLast() }
         if hasPipes {
             // "Heeriye (Official Video) Jasleen Royal ft Arijit Singh | ..." appends the singer to the song.
@@ -272,9 +297,69 @@ enum SongMatcher {
         return overlaps(words, artistWords)
             || overlaps(words, Set(bareWords(album.lowercased())))
             || artistSeparators.split(text).contains { overlaps(Set(bareWords($0)), artistWords) }
+            || (!artist.isEmpty && artistEquivalent(text, artist))
     }
 
     // MARK: Artists
+
+    /// Compare one entire name, never a search fragment or a fuzzy spelling.
+    static func artistEquivalent(_ lhs: String, _ rhs: String, preserveSymbols: Bool = false) -> Bool {
+        func key(_ value: String) -> String {
+            // A channel name without the corroborating title of a song needs stricter evidence.
+            let name = preserveSymbols ? value.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                                       : normalize(value).replacingOccurrences(of: " ", with: "")
+            return name.replacingOccurrences(of: "ё", with: "е")
+        }
+        let left = key(lhs), right = key(rhs)
+        guard !left.isEmpty, !right.isEmpty else { return false }
+        if left == right { return true }
+        // Keep short initials and two distinct Cyrillic spellings distinct.
+        guard min(left.count, right.count) >= 3 else { return false }
+        return romanized(left) == right || romanized(right) == left
+    }
+
+    private static func romanized(_ name: String) -> String {
+        name.map { russianLetters[$0] ?? String($0) }.joined()
+    }
+
+    /// One extra search spelling. The results still have to pass the normal identity checks.
+    static func alternativeArtist(_ name: String) -> String? {
+        let key = name.lowercased().replacingOccurrences(of: "ё", with: "е")
+        guard (3...120).contains(key.count) else { return nil }
+        if key.contains(where: { $0.isASCII && $0.isLetter }) {
+            guard let other = key.applyingTransform(.latinToCyrillic, reverse: false),
+                  other != key else { return nil }
+            return other
+        }
+        let latin = romanized(key)
+        return latin == key || latin.isEmpty ? nil : latin
+    }
+
+    static func hasRequestedArtists(_ names: String, in credits: String, exactly: Bool = false) -> Bool {
+        let match = compareCredits(names, credits)
+        return match == .full || (!exactly && match == .additional)
+    }
+
+    private enum CreditMatch { case full, additional, missing, different }
+
+    private static func compareCredits(_ requested: String, _ found: String) -> CreditMatch {
+        func names(_ text: String) -> [String] {
+            let parts = artistSeparators.split(text).filter { !$0.isEmpty }
+            return (parts.isEmpty ? [text] : parts).map(cleanForSearch).filter { !$0.isEmpty }
+        }
+        var wanted = names(requested)
+        var got = names(found)
+        // "и" also occurs in band names. Only split it with evidence of a collaboration.
+        if wanted.count > 1 || got.count > 1 {
+            wanted = wanted.flatMap { russianAnd.split($0) }
+            got = got.flatMap { russianAnd.split($0) }
+        }
+        guard !wanted.isEmpty, !got.isEmpty else { return .different }
+        let allWanted = wanted.allSatisfy { name in got.contains { artistEquivalent(name, $0) } }
+        let allFound = got.allSatisfy { name in wanted.contains { artistEquivalent(name, $0) } }
+        if allWanted { return allFound ? .full : .additional }
+        return allFound ? .missing : .different
+    }
 
     static func isSameArtist(_ wanted: String, _ found: String) -> Bool {
         let target = plainArtist(wanted)
@@ -408,13 +493,15 @@ private extension SongMatcher {
         "offvocal", "minus", "bgm", "tribute", "piano", "guitar", "violin", "cello", "lullaby", "ringtone", "8bit", "8d", "cover",
         "demo", "reprise", "remake", "rework", "extended", "edit", "version", "mix", "dub", "vip", "session", "sessions", "sped",
         "slowed", "reverb", "nightcore", "lofi", "orchestral", "symphonic", "part", "pt", "chapter", "atmos", "dolby", "spatial",
+        "кавер", "ремикс", "микс", "караоке", "минус", "минусовка", "акустика", "лайв", "концерт", "демо",
+        "ускоренная", "ускорено", "ускоренный", "замедленная", "замедлено", "замедленный", "инструментал",
         "カバー", "カラオケ", "リミックス", "ライブ", "アコースティック", "インスト", "バージョン", "歌ってみた", "踊ってみた", "弾いてみた",
         "翻唱", "现场", "混音", "커버", "라이브", "리믹스",
     ])
 
     static let softVersions: Set<String> = ["reprise", "version"]
     static let albumNeutralVersions = softVersions.union(languages).union(["part", "pt", "chapter", "atmos", "dolby", "spatial"])
-    static let remixWords: Set<String> = ["remix", "remixes", "rmx", "refix", "flip", "bootleg", "rework", "vip", "edit", "mix"]
+    static let remixWords: Set<String> = ["remix", "remixes", "rmx", "refix", "flip", "bootleg", "rework", "vip", "edit", "mix", "ремикс", "микс"]
 
     static let neutralSegments: Set<String> = [
         "albumversion", "originalversion", "originalmix", "singleversion", "radioversion", "radioedit", "stereoversion", "monoversion",
@@ -434,6 +521,14 @@ private extension SongMatcher {
     ]
 
     static let artistNoise: Set<String> = ["the", "and", "feat", "ft", "featuring", "with", "x", "topic"]
+
+    static let russianAnd = TextPattern(#"\s+и\s+"#, ignoringCase: true)
+    static let russianLetters: [Character: String] = [
+        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh", "з": "z",
+        "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p",
+        "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "kh", "ц": "ts", "ч": "ch",
+        "ш": "sh", "щ": "shch", "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    ]
 
     static let recordLabels = [
         "tseries", "zeemusic", "sonymusic", "yrf", "yashrajfilms", "tips", "venus", "speedrecords", "saregama", "geetmp3",
@@ -457,7 +552,11 @@ private extension SongMatcher {
         ("solo-instrument", #"\b(?:piano|guitar|violin|cello|saxophone|sax) (?:version|cover|instrumental|solo)\b|\bsolo (?:piano|guitar|violin|cello)\b"#),
         ("orchestral", #"\borchestral\b|\bsymphonic\b"#),
         ("tribute", #"\btribute\b"#),
-        ("cover", #"\bcover\b"#),
+        ("cover", #"\b(?:cover|кавер)\b"#),
+        ("remix", #"\b(?:remix|rmx|ремикс)\b"#),
+        ("performance", #"\b(?:live (?:at|from|in|on)|in concert|концерт|лайв)\b"#),
+        ("faster", #"\b(?:sped ?up|speed ?up|nightcore|ускоренн\p{L}*|ускорено)\b"#),
+        ("slower", #"\b(?:slowed|замедленн\p{L}*|замедлено)\b"#),
     ] as [(String, String)]).map { ($0.0, TextPattern($0.1)) }
 
     static let latinAccents = TextPattern(#"(?<=\p{Script=Latin})\p{M}+"#)
@@ -465,11 +564,11 @@ private extension SongMatcher {
     static let spaces = TextPattern(#"\s+"#)
     static let brackets = TextPattern(#"[(\[]([^()\[\]]*)[)\]]"#)
     static let dashes = TextPattern(#"\s*[-–—:|]+\s*"#)
-    static let featuring = TextPattern(#"\b(?:feat|ft|featuring|with)\b.*"#, ignoringCase: true)
+    static let featuring = TextPattern(#"\b(?:feat|ft|featuring)\b.*"#, ignoringCase: true)
     static let initials = TextPattern(#"\b([a-z])\s+(?=[a-z]\b)"#)
     static let dottedInitials = TextPattern(#"\b([a-z])\s*\.\s*(?=[a-z]\b)"#)
     static let artistSeparators = TextPattern(
-        #"\s*(?:[,&/;·|]|\band\b|\bx\b|\bvs\.?\b|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b)\s*"#,
+        #"\s*(?:[,&/;·|×]|\band\b|\bx\b|\b(?:vs|feat|ft|featuring|with)\b\.?)\s*"#,
         ignoringCase: true
     )
 
@@ -480,7 +579,7 @@ private extension SongMatcher {
         (#"\s*\|.*$"#, ""),
         // Soundtrack credits
         (#"\s*[\[(]\s*(?:from\s+(?:the\s+)?(?:original\s+)?(?:motion\s+picture|movie|film|soundtrack)|soundtrack|ost)\s*(?:["“][^"”\r\n]+["”]|[^\])]+)?\s*[\])]\s*$|\s*[-–—|]\s*(?:from\s+(?:the\s+)?(?:original\s+)?(?:motion\s+picture|movie|film|soundtrack)|soundtrack|ost)\s*.*$"#, ""),
-        (#"(?:\s*[\[(])?\s*(?:feat\.?|ft\.?|featuring|with)\s+.*$"#, " "),
+        (#"(?:\s*[\[(])?\s*\b(?:feat\.?|ft\.?|featuring)\s+.*$"#, " "),
         // An Atmos mix is the same song
         (#"[\[(]\s*(?:dolby\s+atmos|dolby|atmos|spatial\s+audio|spatial|360(?:\s*reality\s*audio)?|sony\s+360|mpeg-?\s*h)\s*[\])]|\s*[-–—]\s*(?:dolby\s+atmos|dolby|atmos|spatial\s+audio|spatial)\s*$"#, " "),
         // Bracketed packaging

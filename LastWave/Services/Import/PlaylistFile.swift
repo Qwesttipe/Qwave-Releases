@@ -146,7 +146,7 @@ enum PlaylistFile {
     /// "3:35", "215" or, as Spotify's exports have it, "215000" milliseconds.
     private static func seconds(_ text: String) -> TimeInterval? {
         if let time = MusicParser.duration(text) { return time }
-        guard let number = TimeInterval(text), number > 0 else { return nil }
+        guard let number = TimeInterval(text), number.isFinite, number > 0 else { return nil }
         return number >= 10_000 ? number / 1_000 : number
     }
 

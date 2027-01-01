@@ -1,5 +1,28 @@
 import SwiftUI
 
+extension LibraryStoring {
+    var recentSongs: [Track] { mostRecentSongs(in: history.lazy.map(\.track)) }
+}
+
+struct RecentSongsView: View {
+    @Environment(AppServices.self) private var services
+
+    var body: some View {
+        let tracks = services.library.recentSongs
+        TrackPlaybackList(tracks: tracks)
+            .overlay {
+                if tracks.isEmpty {
+                    ContentUnavailableView(
+                        L("No Recent Songs", "Недавних треков пока нет"), systemImage: "clock",
+                        description: Text(L("Your last 20 songs will appear here.",
+                                            "Здесь появятся последние 20 прослушанных треков."))
+                    )
+                }
+            }
+            .navigationTitle(L("Recent", "Недавнее"))
+    }
+}
+
 struct HistoryView: View {
     @Environment(AppServices.self) private var services
     @State private var filter = ""

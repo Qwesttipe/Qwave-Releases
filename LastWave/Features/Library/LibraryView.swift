@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct LibraryView: View {
-    @Environment(\.libraryArtists) private var libraryArtists
     @Environment(AppServices.self) private var services
     @Environment(Navigator.self) private var navigator
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -22,19 +21,6 @@ struct LibraryView: View {
                 .buttonStyle(.plain)
                 .openRow()
 
-            ListHeading(L("Playlists", "Плейлисты"))
-            NewPlaylistButton { name in
-                navigator.open(.userPlaylist(library.createPlaylist(named: name, tracks: []).id))
-            }
-            .cardRow(index: 0, count: library.playlists.count + 2)
-            Button { navigator.open(.importing) } label: { NewPlaylistLabel(title: L("Import Playlist", "Импорт плейлиста"), symbol: "square.and.arrow.down") }
-                .buttonStyle(.plain)
-                .cardRow(index: 1, count: library.playlists.count + 2)
-            ForEach(Array(library.playlists.enumerated()), id: \.element.id) { index, playlist in
-                LibraryPlaylistRow(playlist: playlist)
-                    .cardRow(index: index + 2, count: library.playlists.count + 2)
-            }
-
             if !library.savedAlbums.isEmpty {
                 ListHeading(L("Recently Added", "Недавно добавленные"))
                 AlbumGrid(albums: Array(library.savedAlbums.prefix(sizeClass == .regular ? 8 : 6))) { _ in }
@@ -53,8 +39,8 @@ struct LibraryView: View {
             wideTile(L("Liked Songs", "Любимые треки"), symbol: "heart.fill", detail: songCount(library.liked.count), covers: library.liked, to: .likedSongs)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 12) {
                 tile(L("Albums", "Альбомы"), symbol: "square.stack.fill", count: library.savedAlbums.count, to: .savedAlbums)
-                tile(L("Artists", "Исполнители"), symbol: "music.mic", count: libraryArtists.count, to: .savedArtists)
-                tile(L("Podcasts", "Подкасты"), symbol: "mic.fill", count: services.podcastStore.followed.count, to: .podcasts)
+                tile(L("Artists", "Исполнители"), symbol: "music.mic", count: library.savedArtists.count, to: .savedArtists)
+                tile(L("My Playlists", "Мои плейлисты"), symbol: "music.note.list", count: library.playlists.count, to: .myPlaylists)
                 tile(L("Settings", "Настройки"), symbol: "gearshape.fill", to: .settings)
             }
             wideTile(
@@ -126,26 +112,5 @@ private struct TileSymbol: View {
             .frame(width: Metrics.minTapTarget, height: Metrics.minTapTarget)
             .background(Color.waveControl, in: .rect(cornerRadius: Metrics.artworkRadius(for: Metrics.minTapTarget), style: .continuous))
             .accessibilityHidden(true)
-    }
-}
-
-private struct LibraryPlaylistRow: View {
-    let playlist: UserPlaylist
-
-    @Environment(AppServices.self) private var services
-    @Environment(Navigator.self) private var navigator
-    @State private var isDeleting = false
-
-    var body: some View {
-        Button { navigator.open(.userPlaylist(playlist.id)) } label: { PlaylistRow(playlist: playlist) }
-            .buttonStyle(.plain)
-            .swipeActions {
-                // Not marked destructive: that would slide the row away before the question is answered.
-                Button(L("Delete", "Удалить"), systemImage: "trash") { isDeleting = true }.tint(.red)
-            }
-            .confirmationDialog(L("Delete “\(playlist.displayName)”?", "Удалить «\(playlist.displayName)»?"), isPresented: $isDeleting, titleVisibility: .visible) {
-                Button(L("Delete Playlist", "Удалить плейлист"), role: .destructive) { services.library.deletePlaylist(playlist.id) }
-                Button(L("Cancel", "Отмена"), role: .cancel) {}
-            }
     }
 }

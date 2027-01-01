@@ -39,8 +39,15 @@ final class DemoSync: HistorySyncing {
 @Observable
 final class DemoImporter: PlaylistImporting {
     private(set) var state = ImportState.finished(
-        ImportResult(title: "Night Drive", found: 48, missing: ["Paper Lanterns – The Quiet Hours", "Low Tide – Mira Vale"], isCutShort: false)
+        ImportResult(title: "Night Drive", found: 48, missing: [
+            ImportIssue(row: ImportedRow(title: "Paper Lanterns", artist: "The Quiet Hours"), reason: .empty),
+            ImportIssue(row: ImportedRow(title: "Low Tide", artist: "Mira Vale"), reason: .network)
+        ], isCutShort: false)
     )
+    var repairing: ImportTarget? { nil }
+    func selectDestination(_ id: UserPlaylist.ID?) {}
+    func retry(_ target: ImportTarget, original: [ImportedRow]?) {}
+    func choose(_ track: Track, for issue: ImportIssue, in target: ImportTarget) -> Bool { false }
     func start(_ source: ImportSource) { state = .matching(title: "Night Drive", done: 12, total: 50) }
     func reset() { state = .idle }
 }

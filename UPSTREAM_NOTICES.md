@@ -1,6 +1,6 @@
-# Qwave 0.2.1
+# Qwave 0.2.3
 
-Qwave is a modified version of [LastWave iOS](https://github.com/Clash-Projects/LastWave-iOS/tree/4d3b080936127d71a393d94d8a0634ea7513d1a4) by the LastWave contributors, distributed under GPL-3.0. Modifications on 2027-01-01 include the Qwave identity and artwork, a single iOS app target, playback source configuration, navigation, a local Spotify playlist export reader, English and Russian UI, artist indexing and local mixes, search and back navigation, and new packaging and tests. The early background measurement screen was retired in 0.2. Qwave has no affiliation with Spotify, YouTube, or LastWave.
+Qwave is a modified version of [LastWave iOS](https://github.com/Clash-Projects/LastWave-iOS/tree/4d3b080936127d71a393d94d8a0634ea7513d1a4) by the LastWave contributors, distributed under GPL-3.0. Modifications on 2027-01-01 include the Qwave identity and artwork, a single iOS app target, playback source configuration, navigation, a local Spotify playlist export reader, English and Russian UI, artist indexing and local mixes, search and back navigation, and new packaging and tests. Version 0.2.3 adds playlist recovery and merging, improved recording matching, followed artist import and recent songs. The early background measurement screen was retired in 0.2. Qwave has no affiliation with Spotify, YouTube, or LastWave.
 
 # Upstream notices
 

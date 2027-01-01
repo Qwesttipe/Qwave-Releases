@@ -1,12 +1,12 @@
 # Qwave для iPhone
 
-**[Установка и обновление через iloader](docs/INSTALL.md)** · **[Скачать Qwave 0.2.1 для iPhone](https://github.com/Qwesttipe/Qwave-Releases/releases/download/v0.2.1/Qwave-0.2.1.ipa)** · [Руководство в PDF](docs/Qwave-iPhone.pdf)
+**[Установка и обновление через iloader](docs/INSTALL.md)** · **[Скачать Qwave 0.2.3 для iPhone](https://github.com/Qwesttipe/Qwave-Releases/releases/download/v0.2.3/Qwave-0.2.3.ipa)** · [Руководство в PDF](docs/Qwave-iPhone.pdf)
 
 Qwave — музыкальный плеер с русским и английским интерфейсом для **iOS 17 и новее**. Для скачивания приложения не нужен аккаунт GitHub. Для воспроизведения нужен интернет.
 
 ## Установка и обновление через iloader
 
-1. На ПК установите [iTunes](https://apps.microsoft.com/detail/9pb2mz1zmb1s) и [iloader для Windows](https://github.com/nab138/iloader/releases/latest). Скачайте **[Qwave-0.2.1.ipa](https://github.com/Qwesttipe/Qwave-Releases/releases/download/v0.2.1/Qwave-0.2.1.ipa)** на компьютер.
+1. На ПК установите [iTunes](https://apps.microsoft.com/detail/9pb2mz1zmb1s) и [iloader для Windows](https://github.com/nab138/iloader/releases/latest). Скачайте **[Qwave-0.2.3.ipa](https://github.com/Qwesttipe/Qwave-Releases/releases/download/v0.2.3/Qwave-0.2.3.ipa)** на компьютер.
 2. Подключите разблокированный iPhone по USB и подтвердите доверие к ПК. Войдите в iloader со своим аккаунтом Apple и выберите iPhone.
 3. Нажмите **«Установщики» → «Импорт IPA» (Import IPA)**, выберите файл и дождитесь установки. При первом запуске [подтвердите доверие и включите режим разработчика](docs/INSTALL.md#setup), если iOS попросит.
 
@@ -17,7 +17,9 @@ Qwave — музыкальный плеер с русским и английс�
 ## Возможности
 
 - Поиск треков, альбомов и исполнителей, недавние запросы и распознавание музыки.
-- Импорт плейлистов из файлов Spotify, списки исполнителей и локальные миксы.
+- [Перенос плейлистов и подписок Spotify](docs/INSTALL.md#spotify). При повторном импорте можно дополнить существующий плейлист или создать копию.
+- Повторный поиск пропущенных песен и ручной выбор записи через меню «…» в плейлисте.
+- «Быстрый доступ» вверху главной страницы, 20 последних разных песен в «Недавнем» и локальные миксы.
 - Очередь, любимые треки, история, тексты песен и управление с экрана блокировки.
 - Сохранение и восстановление медиатеки в JSON.
 

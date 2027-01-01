@@ -1,6 +1,6 @@
-# Qwave 0.2.3
+# Qwave 0.2.31
 
-Qwave is a modified version of LastWave iOS, distributed under GNU GPLv3. See LICENSE and UPSTREAM_NOTICES.md, including the license for the embedded font. The build identifier is 5. This archive contains the complete build sources without the development repository's history.
+Qwave is a modified version of LastWave iOS, distributed under GNU GPLv3. See LICENSE and UPSTREAM_NOTICES.md, including the license for the embedded font. The build identifier is 6. This archive contains the complete build sources without the development repository's history.
 
 ## Build and installation
 

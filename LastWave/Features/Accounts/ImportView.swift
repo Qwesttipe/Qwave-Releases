@@ -204,8 +204,8 @@ private struct ImportStateCard: View {
     @ViewBuilder
     private func chooseDestination(_ title: String) -> some View {
         Text(L("“\(title)” already exists", "«\(title)» уже есть в медиатеке")).waveFont(.section)
-        Text(L("Choose a playlist to append missing songs. Existing songs stay in order. Songs you removed may return.",
-               "Выберите плейлист, чтобы добавить недостающие треки в конец. Порядок сохранится. Удалённые вручную песни могут вернуться."))
+        Text(L("Choose a playlist. Missing songs will appear at the top. Existing songs keep their order. Songs you removed may return.",
+               "Выберите плейлист. Недостающие треки появятся в начале. Порядок остальных сохранится. Удалённые вручную песни могут вернуться."))
             .font(.subheadline).foregroundStyle(Color.waveSecondary)
         ForEach(services.library.playlists.filter { $0.hasSameName(as: title) }) { match in
             Button {

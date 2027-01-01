@@ -97,10 +97,15 @@ struct UserPlaylist: Codable, Hashable, Identifiable, Sendable {
         importWasPartial = other.importWasPartial
     }
 
+    /// The newest addition comes first. Keep an album or import in its original order.
+    mutating func prepend(_ additions: [Track]) {
+        tracks.insert(contentsOf: additions, at: 0)
+    }
+
     /// A repair must retain local changes made while requests were in flight.
     mutating func applyImport(_ tracks: [Track], remaining: [ImportIssue]) {
         var ids = Set(self.tracks.map(\.id))
-        self.tracks.append(contentsOf: tracks.filter { ids.insert($0.id).inserted })
+        prepend(tracks.filter { ids.insert($0.id).inserted })
         importIssues = remaining
     }
 

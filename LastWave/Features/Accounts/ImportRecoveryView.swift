@@ -177,8 +177,8 @@ private struct OriginalPlaylistPicker: View {
     var body: some View {
         Section {
             Text(L(
-                "For a Spotify playlist, select its original JSON to compare songs. Missing songs will be added at the end, including songs you removed.",
-                "Если плейлист из Spotify, выберите исходный JSON для сверки. Отсутствующие песни добавятся в конец, в том числе те, которые вы удалили вручную."
+                "For a Spotify playlist, select its original JSON to compare songs. Missing songs will appear at the top, including songs you removed.",
+                "Если плейлист из Spotify, выберите исходный JSON для сверки. Пропущенные треки появятся в начале списка. Удалённые вручную песни могут вернуться."
             )).font(.subheadline).foregroundStyle(Color.waveSecondary)
             if loading { ProgressView() }
             if let problem { ProblemLabel(problem) }

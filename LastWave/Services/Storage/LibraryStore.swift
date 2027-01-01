@@ -106,7 +106,7 @@ final class LibraryStore: LibraryStoring {
         write(.remove(.playlists, ids: [id.uuidString]))
     }
 
-    func add(_ tracks: [Track], to id: UserPlaylist.ID) { edit(id) { $0.tracks += tracks } }
+    func add(_ tracks: [Track], to id: UserPlaylist.ID) { edit(id) { $0.prepend(tracks) } }
 
     func applyImport(_ tracks: [Track], remaining: [ImportIssue], to id: UserPlaylist.ID, partial: Bool?) {
         edit(id) {
@@ -168,7 +168,7 @@ final class LibraryStore: LibraryStoring {
             let missing = new(playlist.tracks, notIn: mine.tracks)
             if !missing.isEmpty || (mine.importIssues == nil && playlist.importIssues != nil) {
                 edit(mine.id) {
-                    $0.tracks += missing
+                    $0.prepend(missing)
                     $0.restoreReport(from: playlist)
                 }
             }

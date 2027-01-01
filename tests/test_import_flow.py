@@ -55,8 +55,37 @@ final class Accounts: AccountManaging {
     }
 }
 @main struct Flow {
+    @MainActor static func checkNewestFirst(folder: URL) async throws {
+        let db = LibraryStore(folder:folder)
+        let a = song("a","One"), b = song("b","Two"), c = song("c","Three")
+        let d = song("d","Four"), e = song("e","Five"), f = song("f","Six")
+        let id = db.createPlaylist(named:"Order",tracks:[a]).id
+        for track in [a,b,c] { db.setLiked(track,true) }
+        db.add([b],to:id)
+        db.add([c],to:id)
+        precondition(db.playlists[0].tracks == [c,b,a] && db.liked == [c,b,a])
+        db.add([d,e],to:id)
+        db.merge(LibraryBackup(liked:[d,e,c]))
+        precondition(db.playlists[0].tracks == [d,e,c,b,a] && db.liked == [d,e,c,b,a])
+        // Moves remain meaningful, including after a merge with a previous snapshot.
+        db.moveTracks(in:id,fromOffsets:IndexSet(integer:4),toOffset:0)
+        var incoming = db.playlists[0]
+        incoming.tracks = [a,f,c,f]
+        db.merge(LibraryBackup(playlists:[incoming]))
+        db.merge(LibraryBackup(playlists:[incoming]))
+        precondition(db.playlists[0].tracks == [f,a,d,e,c,b])
+        db.setLiked(a,false)
+        db.setLiked(a,true)
+        precondition(db.liked == [a,d,e,c,b])
+        await db.finishWriting()
+        let persisted = LibraryStore(folder:folder)
+        precondition(persisted.playlists.first?.tracks == [f,a,d,e,c,b])
+        precondition(persisted.liked == [a,d,e,c,b])
+    }
+
     @MainActor static func main() async throws {
         let folder = URL(fileURLWithPath:CommandLine.arguments[1]).appending(path:"store")
+        try await checkNewestFirst(folder: folder.deletingLastPathComponent().appending(path:"order"))
         let csv = Data("Artist,Title,Duration\nBand,empty,1e999".utf8)
         let parsed = try PlaylistFile.parse(csv,name:"sample")
         precondition(parsed.rows.first?.duration == nil)
@@ -85,7 +114,7 @@ final class Accounts: AccountManaging {
         precondition(importer.choose(chosen,for:result.missing[0],in:target))
         precondition(!importer.choose(chosen,for:result.missing[0],in:target))
         precondition(importer.choose(existing,for:result.missing[1],in:target))
-        precondition(db.playlists[0].tracks.map(\.id) == ["old","first","chosen"])
+        precondition(db.playlists[0].tracks.map(\.id) == ["chosen","first","old"])
         importer.start(.likedSongs(.spotify))
         let likes = try await finish()
         precondition(likes.missing.count == 1)
@@ -159,7 +188,7 @@ final class Accounts: AccountManaging {
         await db.finishWriting()
         let finalStore = LibraryStore(folder:folder)
         precondition(finalStore.playlists.filter { $0.name == "Road" }.map(\.id) == [large.id])
-        precondition(finalStore.playlists.first { $0.id == large.id }?.tracks.map(\.id) == ["chosen","old","second"])
+        precondition(finalStore.playlists.first { $0.id == large.id }?.tracks.map(\.id) == ["second","chosen","old"])
         precondition(finalStore.isLiked("chosen"))
     }
 }

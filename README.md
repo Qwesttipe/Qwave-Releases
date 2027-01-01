@@ -1,16 +1,18 @@
 # Qwave для iPhone
 
-**[Инструкция по установке](docs/INSTALL.md)** · **[Скачать Qwave 0.2.1 для iPhone](https://github.com/Qwesttipe/Qwave-Releases/releases/download/v0.2.1/Qwave-0.2.1.ipa)** · [Руководство в PDF](docs/Qwave-iPhone.pdf)
+**[Установка и обновление через iloader](docs/INSTALL.md)** · **[Скачать Qwave 0.2.1 для iPhone](https://github.com/Qwesttipe/Qwave-Releases/releases/download/v0.2.1/Qwave-0.2.1.ipa)** · [Руководство в PDF](docs/Qwave-iPhone.pdf)
 
 Qwave — музыкальный плеер с русским и английским интерфейсом для **iOS 17 и новее**. Для скачивания приложения не нужен аккаунт GitHub. Для воспроизведения нужен интернет.
 
-## Как установить
+## Установка и обновление через iloader
 
-1. Если на iPhone ещё нет SideStore, начните с [настройки через Windows](docs/INSTALL.md). Для первой установки потребуются компьютер, USB-кабель и Wi-Fi.
-2. Откройте ссылку на IPA в Safari и сохраните файл в «Файлы». Включите Wi-Fi и настроенный туннель SideStore.
-3. В SideStore откройте **My Apps → +**, выберите **Qwave-0.2.1.ipa** и дождитесь появления иконки Qwave.
+1. На ПК установите [iTunes](https://apps.microsoft.com/detail/9pb2mz1zmb1s) и [iloader для Windows](https://github.com/nab138/iloader/releases/latest). Скачайте **[Qwave-0.2.1.ipa](https://github.com/Qwesttipe/Qwave-Releases/releases/download/v0.2.1/Qwave-0.2.1.ipa)** на компьютер.
+2. Подключите разблокированный iPhone по USB и подтвердите доверие к ПК. Войдите в iloader со своим аккаунтом Apple и выберите iPhone.
+3. Нажмите **«Установщики» → «Импорт IPA» (Import IPA)**, выберите файл и дождитесь установки. При первом запуске [подтвердите доверие и включите режим разработчика](docs/INSTALL.md#setup), если iOS попросит.
 
-Каждый владелец iPhone использует свой аккаунт Apple для подписи. На одном iPhone используйте один и тот же аккаунт в iloader и SideStore. Для бесплатной подписи проверяйте срок и продлевайте оба приложения до истечения семи дней. Для воспроизведения компьютер и туннель SideStore не нужны.
+**[Продление подписи](docs/INSTALL.md#renew).** При бесплатной подписи профиль действует 7 дней. Повторите «Импорт IPA» с тем же файлом и аккаунтом Apple. Для прослушивания компьютер не нужен.
+
+**[Обновление](docs/INSTALL.md#update).** Создайте резервную копию медиатеки в Qwave. Скачайте новый IPA и установите через iloader поверх приложения с тем же аккаунтом. Не удаляйте установленную Qwave.
 
 ## Возможности
 

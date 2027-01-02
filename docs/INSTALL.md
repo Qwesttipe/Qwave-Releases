@@ -1,6 +1,6 @@
 # Установка и обновление Qwave через iloader
 
-**[Скачать Qwave 0.2.31 для iPhone (IPA)](https://github.com/Qwesttipe/Qwave-Releases/releases/download/v0.2.31/Qwave-0.2.31.ipa)** · [Руководство в PDF](Qwave-iPhone.pdf) · [Все выпуски](https://github.com/Qwesttipe/Qwave-Releases/releases)
+**[Скачать Qwave для iPhone (IPA)](https://github.com/Qwesttipe/Qwave-Releases/releases/latest/download/Qwave.ipa)** · [Руководство в PDF](Qwave-iPhone.pdf) · [Все выпуски](https://github.com/Qwesttipe/Qwave-Releases/releases)
 
 Устанавливайте Qwave с компьютера под управлением Windows. После установки плеер работает на iPhone самостоятельно. Для поиска и воспроизведения музыки нужен интернет.
 
@@ -19,7 +19,7 @@
 
 1. Установите [iTunes для Windows](https://apps.microsoft.com/detail/9pb2mz1zmb1s) для связи с телефоном. Если iTunes уже установлен и видит iPhone, пропустите этот шаг.
 2. Откройте [выпуски iloader](https://github.com/nab138/iloader/releases/latest). В разделе **Assets** на ПК с Windows x64 выберите **`iloader-windows-x64.msi`** и запустите установщик. Вариант **`iloader-windows-x64.exe`** можно запустить без установки.
-3. Скачайте **[Qwave-0.2.31.ipa](https://github.com/Qwesttipe/Qwave-Releases/releases/download/v0.2.31/Qwave-0.2.31.ipa)** на компьютер и сохраните для продления подписи. Если скачали полный комплект, распакуйте внешний ZIP и выберите из него файл с расширением **.ipa**. Сам IPA распаковывать не нужно.
+3. Скачайте **[Qwave.ipa](https://github.com/Qwesttipe/Qwave-Releases/releases/latest/download/Qwave.ipa)** на компьютер и сохраните для продления подписи. Если скачали полный комплект, распакуйте внешний ZIP и выберите из него файл с расширением **.ipa**. Сам IPA распаковывать не нужно.
 
 Для скачивания Qwave вход в GitHub не требуется. [iloader](https://iloader.app/) — сторонняя программа для подписи и установки приложений. Используйте официальный выпуск. Пароль и код подтверждения вводите только в окне авторизации. Не передавайте их другим людям.
 
@@ -27,7 +27,7 @@
 
 1. Разблокируйте iPhone, подключите его к ПК по USB. В iTunes при запросе нажмите **«Продолжить»**, на iPhone — **«Доверять»** и введите код устройства. Подтверждайте доверие только к своему компьютеру. [Справка Apple](https://support.apple.com/ru-ru/109054).
 2. Откройте iloader на ПК. Нажмите **«Войти» (Sign In)** и войдите в свой аккаунт Apple. При запросе подтвердите вход на доверенном устройстве и введите проверочный код в iloader.
-3. В разделе **«Устройства» (Devices)** выберите нужный iPhone. В разделе **«Установщики» (Installers)** нажмите **«Импорт IPA» (Import IPA)** и укажите `Qwave-0.2.31.ipa`.
+3. В разделе **«Устройства» (Devices)** выберите нужный iPhone. В разделе **«Установщики» (Installers)** нажмите **«Импорт IPA» (Import IPA)** и укажите `Qwave.ipa`.
 4. После выбора файла iloader начнёт подписание и установку. Оставьте iPhone подключённым, пока операция не завершится. Проверьте, что появилась иконка Qwave.
 
 ### 3. Разрешите первый запуск
